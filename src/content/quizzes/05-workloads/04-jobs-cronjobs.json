@@ -1,0 +1,88 @@
+{
+  "lessonSlug": "05-workloads/04-jobs-cronjobs",
+  "moduleId": "05-workloads",
+  "_meta": {
+    "idPrefix": "k8s-m05-04",
+    "description": "Use IDs: k8s-m05-04-q1, k8s-m05-04-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m05-04-q1",
+      "type": "multiple-choice",
+      "question": "Почему restartPolicy: Always запрещён в Pod template Job-а, и какие два допустимых значения?",
+      "options": [
+        { "id": "a", "text": "Always запрещён, потому что Job — это конечная задача, а Always означает 'контейнер должен работать вечно'. Допустимы: Never и OnFailure" },
+        { "id": "b", "text": "Always запрещён только для CronJob; для обычного Job можно. Допустимы: Always, Never, OnFailure" },
+        { "id": "c", "text": "Always разрешён, но не рекомендуется. Допустимы: Always, Never, OnFailure" },
+        { "id": "d", "text": "Все три значения работают одинаково — restartPolicy в Job игнорируется controller-ом" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Job — это контракт 'запустить контейнер до успешного завершения'. restartPolicy: Always противоречит этому: оно говорит kubelet перезапускать контейнер даже после exit 0, что бы привело к бесконечному циклу 'отработал — рестарт — отработал — рестарт'. API server отклонит Pod template с restartPolicy=Always в Job с ошибкой validation. Допустимо: Never (после сбоя контейнера kubelet помечает Pod Failed, Job controller создаёт новый Pod) и OnFailure (kubelet рестартит контейнер в том же Pod-объекте при non-zero exit). По умолчанию Pods имеют Always — для Job его нужно явно переопределить.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-04-q2",
+      "type": "multiple-choice",
+      "question": "Job с completions: 10, parallelism: 3 — как работает?",
+      "options": [
+        { "id": "a", "text": "Запускает 10 Pods параллельно, каждый делает 3 попытки в случае сбоя" },
+        { "id": "b", "text": "Запускает 3 Pods, каждый из них должен выполнить работу 10 раз" },
+        { "id": "c", "text": "Job-у нужно 10 успешных завершений Pod-ов; в любой момент времени активно не больше 3 Pod-ов; controller держит pool из 3, при успехе одного запускает следующий — до 10 successful" },
+        { "id": "d", "text": "Создаёт 10 Pod-ов сразу, parallelism — это retry limit" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Это классический work queue паттерн. completions — общее число successful completions, нужное для завершения Job. parallelism — размер пула concurrent Pods. Controller поддерживает min(parallelism, completions - successful) активных Pod-ов в любой момент. На сценарии 10/3: стартует 3, ждёт; первый успешный → запускает 4-й; и так далее. Когда suceesful=10 — Job complete, оставшиеся active Pod-ы тоже считаются. Если completions не указано вообще, а parallelism>1 — особый режим 'work queue без явной cardinality': Pods работают пока кто-то не вернёт exit 0, тогда Job complete.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-04-q3",
+      "type": "true-false",
+      "question": "С restartPolicy: OnFailure при сбое контейнера kubelet перезапускает контейнер в том же Pod-объекте, а Job controller считает это одной попыткой Pod-а, не создавая новый.",
+      "correctAnswer": true,
+      "explanation": "Это ключевая разница между OnFailure и Never. При OnFailure контейнер пересоздаётся kubelet-ом внутри ТОГО ЖЕ Pod-а — Pod object не меняется, его UID и имя остаются, только инкрементится restartCount контейнера. Volumes остаются примонтированы, nodeName тот же. Job controller наблюдает за Pod-ом и видит, что он ещё жив (несмотря на restarts контейнера), retry-ов не делает. При Never kubelet помечает Pod Failed, Job controller это видит, считает +1 к backoffLimit и СОЗДАЁТ новый Pod object — он может попасть на другую ноду, volumes пересоздадутся. OnFailure быстрее (нет работы scheduler-а), Never более robust (может перепланироваться).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-04-q4",
+      "type": "multiple-choice",
+      "question": "Что делает completionMode: Indexed в Job, и для чего он нужен?",
+      "options": [
+        { "id": "a", "text": "Это режим, в котором Pod-ы запускаются строго по очереди (как StatefulSet), нужен для sequential обработки" },
+        { "id": "b", "text": "Каждый Pod получает уникальный JOB_COMPLETION_INDEX (0..completions-1), его hostname содержит индекс; для успеха Job-а каждый индекс должен завершиться успешно; используется для data parallel задач с partitioning (например, обработка N шардов БД по 1 шарду на Pod)" },
+        { "id": "c", "text": "Создаёт индексы в etcd для ускорения поиска Job-ов" },
+        { "id": "d", "text": "Это режим только для CronJob, который индексирует Job-ы по времени создания" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Indexed Job (GA с v1.24) — режим для data parallel batch processing. completions=N задаёт количество индексов 0..N-1. Каждый Pod получает уникальный индекс через env JOB_COMPLETION_INDEX (или аннотацию batch.kubernetes.io/job-completion-index) и через hostname <job>-<index>-<random>. Каждый Pod знает свой 'кусок работы': процессит свой шард данных, свою partition, свой регион. Job complete = успех ВСЕХ индексов. Если индекс 3 упал — retry именно для него (а не очередной random Pod). Это критично для distribution: с обычным (NonIndexed) Job нет гарантии, что каждая партиция обработается — может оказаться что два Pod-а взяли одну партицию, а третья пропущена.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-04-q5",
+      "type": "multiple-choice",
+      "question": "CronJob с concurrencyPolicy: Forbid — что произойдёт, если в момент scheduled time (например, 14:00) предыдущий Job ещё работает?",
+      "options": [
+        { "id": "a", "text": "Создаст новый Job — Forbid означает запрещены manual creations, но не scheduled" },
+        { "id": "b", "text": "Убьёт предыдущий Job и создаст новый" },
+        { "id": "c", "text": "ПРОПУСТИТ текущий scheduled tick — новый Job не будет создан в 14:00; следующий tick попробует снова в 15:00" },
+        { "id": "d", "text": "Запустит новый Job, но в режиме suspend, пока предыдущий не закончит" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Forbid означает 'запретить одновременное исполнение'. Если в момент scheduled time предыдущий Job ещё активен (есть active Pods), CronJob controller просто ПРОПУСКАЕТ этот тик — новый Job не создаётся, событие записывается в .status. Следующий scheduled time будет следующая попытка. Это самая безопасная стратегия для задач, которые не должны перекрываться: бэкапы, миграции, отчёты — все ситуации, где две одновременные копии могут конкурировать за ресурсы или испортить данные. Альтернативы: Allow (создавать всегда, может приводить к гонкам), Replace (убить старый, стартовать новый — для устаревающих задач).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-04-q6",
+      "type": "multiple-choice",
+      "question": "До какой версии Kubernetes CronJob полностью игнорировал timezone и всегда использовал UTC, и в какой стало GA поле spec.timeZone?",
+      "options": [
+        { "id": "a", "text": "До v1.20, GA в v1.22" },
+        { "id": "b", "text": "До v1.24 (alpha), GA в v1.27" },
+        { "id": "c", "text": "До v1.28, GA в v1.30" },
+        { "id": "d", "text": "Поле timeZone существовало всегда, начиная с первого релиза" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CronJob schedule всегда интерпретировался в UTC — это была одна из самых типичных ловушек Kubernetes для команд в неUTC часовых поясах. В v1.24 появилась alpha-feature spec.timeZone с feature gate CronJobTimeZone. В v1.25 — beta (включён по умолчанию). В v1.27 — GA, можно использовать без feature gates. Принимает строки из IANA TZDB: 'Europe/Moscow', 'America/New_York', 'Asia/Tokyo', 'UTC'. ВАЖНО: control plane должен быть на v1.27+; на старых кластерах поле либо игнорируется, либо требует enable feature gate. Если миграция невозможна — приходится считать смещение и писать schedule в UTC, что плывёт при переходах на летнее/зимнее время.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

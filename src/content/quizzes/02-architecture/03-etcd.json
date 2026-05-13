@@ -1,0 +1,65 @@
+{
+  "lessonSlug": "02-architecture/03-etcd",
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-03" },
+  "questions": [
+    {
+      "id": "k8s-m02-03-q1",
+      "type": "multiple-choice",
+      "question": "В кластере etcd из 5 узлов отказали 2 узла. Что произойдёт с кластером Kubernetes?",
+      "options": [
+        {"id": "a", "text": "Кластер полностью неработоспособен — нельзя ни читать, ни писать"},
+        {"id": "b", "text": "Read и write продолжают работать — write quorum 3 из 5 доступен (3 живых узла), всё штатно"},
+        {"id": "c", "text": "Только read работает, write блокируется"},
+        {"id": "d", "text": "Кластер автоматически переходит в single-node режим до восстановления"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Write quorum для 5 узлов = N/2+1 = 3. Если 2 узла недоступны, остаётся 3 живых — quorum достигается, и write продолжает работать. Это причина использовать 5 узлов вместо 3 — переживаем падение 2 нод (например, при maintenance одной нод и непредвиденном падении другой). Для 3 узлов то же самое стало бы катастрофой: 1 живой узел < quorum=2, кластер переходит в read-only.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-03-q2",
+      "type": "true-false",
+      "question": "Secrets в etcd по умолчанию хранятся в зашифрованном виде, что защищает их от чтения при физическом доступе к etcd-диску.",
+      "correctAnswer": false,
+      "explanation": "Неверно. По умолчанию Secrets хранятся в etcd в base64 — это encoding, не encryption. Любой, кто имеет доступ к файлу /var/lib/etcd/member/snap/db (или к etcd snapshot), может прочитать все Secrets. Для реальной защиты нужна явная настройка encryption at rest через --encryption-provider-config с aesgcm/aescbc/KMS provider. Это самая частая дыра в self-managed K8s кластерах — multi-month-old кластеры часто работают без encryption at rest.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-03-q3",
+      "type": "multiple-choice",
+      "question": "Что такое resourceVersion в Kubernetes API объектах с точки зрения etcd?",
+      "options": [
+        {"id": "a", "text": "Случайный UUID, генерируемый apiserver при каждой записи"},
+        {"id": "b", "text": "Версия схемы API (v1, v2alpha1, ...)"},
+        {"id": "c", "text": "Global monotonically increasing revision из etcd MVCC, который растёт при каждом изменении любого объекта в кластере"},
+        {"id": "d", "text": "Sequence number per-object, начинающийся с 1 при создании"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "resourceVersion = etcd MVCC revision. Это глобальный (per-кластер, не per-object) монотонно растущий счётчик. Любая запись в etcd (любой объект — Pod, Service, Lease, и т.д.) увеличивает revision на 1, и этот новый revision записывается в metadata.resourceVersion обновлённого объекта. Поэтому если вы видите Pod с resourceVersion=874523, это означает что глобальный etcd revision на момент этой записи был 874523. Если в кластере параллельно много изменений, resourceVersion одного объекта может прыгать с большими промежутками. Это используется в watch для гарантии упорядоченности и continuity.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-03-q4",
+      "type": "multiple-choice",
+      "question": "Зачем etcd регулярно делает compaction, и что произойдёт с long-running watch, если он отстал больше чем на compacted-окно?",
+      "options": [
+        {"id": "a", "text": "Compaction не нужен — etcd удаляет старые revisions автоматически после каждого write"},
+        {"id": "b", "text": "Compaction удаляет старые revisions для экономии диска. Watch, отставший за compacted-окно, получает ErrCompacted (410 Gone для клиента) и должен сделать новый LIST"},
+        {"id": "c", "text": "Compaction блокирует write-операции — поэтому делается только при downtime"},
+        {"id": "d", "text": "Compaction переносит старые revisions в долговременное хранилище и watch может их продолжать читать"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "MVCC хранит все revisions, и без compaction история росла бы бесконечно, заполняя диск. Compaction удаляет revisions старше указанного. Kubernetes apiserver делает compaction автоматически каждые 5 минут (compact на 5 минут моложе самого старого активного watch). Если client watch отстал и попросил revision, который уже compacted — etcd возвращает ErrCompacted, apiserver транслирует это как 410 Gone клиенту. Правильная реакция клиента — сделать новый LIST (получить актуальный snapshot), потом WATCH с свежим resourceVersion. Это штатное поведение, информеры в client-go обрабатывают его автоматически.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-03-q5",
+      "type": "true-false",
+      "question": "Lease объекты в kube-node-lease namespace используются kubelet-ом для heartbeat'а — обновление этого Lease быстрее и легче, чем обновление всего Node объекта.",
+      "correctAnswer": true,
+      "explanation": "Верно. До появления node leases (v1.13+) kubelet обновлял весь Node объект каждые ~10 секунд для heartbeat'а. Это создавало много write traffic на apiserver и etcd — Node объект может быть большим (conditions, addresses, status). Сейчас kubelet обновляет только небольшой Lease объект в kube-node-lease — компактный update, гораздо меньше нагрузка. NodeController watch-ит эти Lease-ы; если renewal не происходит в течение --node-monitor-grace-period (40 сек default) — нода помечается NotReady.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

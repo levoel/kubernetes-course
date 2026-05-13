@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "13-resource-management/01-requests-and-limits",
+  "moduleId": "13-resource-management",
+  "_meta": {
+    "idPrefix": "k8s-m13-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m13-01-q1",
+      "type": "multiple-choice",
+      "question": "В чём принципиальная разница между request и limit для scheduling и runtime?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Request — soft cap на runtime, limit — hard cap на scheduling."
+        },
+        {
+          "id": "b",
+          "text": "Request — контракт со scheduler (place Pod там, где остаток >= request); limit — контракт с kernel (cgroup-enforcement, throttling для CPU, OOMKill для memory)."
+        },
+        {
+          "id": "c",
+          "text": "Request и limit делают одно и то же, отличаются только UX."
+        },
+        {
+          "id": "d",
+          "text": "Request применяется только для memory, limit — только для CPU."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Request — это о где Pod может разместиться (математика scheduler: Allocatable - sum(requests) >= request). Limit — это о что Pod может делать на node (kubelet через CRI настраивает cgroup, kernel enforce-ит). Эти два числа работают в разных подсистемах и решают разные задачи.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-01-q2",
+      "type": "multiple-choice",
+      "question": "Container с limits.cpu=500m. Процесс пытается использовать 2 ядра. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Container завершится с exit 137 OOMKilled."
+        },
+        {
+          "id": "b",
+          "text": "Kernel через CFS throttling приостановит процесс — он будет получать только 500m по факту. Никаких errors, только проседание latency."
+        },
+        {
+          "id": "c",
+          "text": "kubelet перезапустит Pod."
+        },
+        {
+          "id": "d",
+          "text": "Kernel kill процесса SIGTERM."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CPU limit реализован через cpu.max (CFS bandwidth) в cgroup. При попытке использовать больше квоты — process приостанавливается до начала следующего period (по умолчанию 100ms). Это тихий throttling, виден только через метрику container_cpu_cfs_throttled_periods_total. Никаких errors, никаких kill — только медленнее.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-01-q3",
+      "type": "true-false",
+      "question": "Memory limit для production обязателен почти всегда, CPU limit — спорная практика.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Memory limit защищает соседей: без него leak в одном Pod может съесть всю память node, и kubelet начнёт evict-ить чужие Pods. CPU limit добавляет artificial throttling даже на пустом node — Pod не может burst-нуть в простаивающие ядра. В community сложился консенсус: memory limit ставить (1.5-2x request), CPU limit убирать. Исключения: multi-tenant с жёсткими SLA, batch jobs.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-01-q4",
+      "type": "multiple-choice",
+      "question": "В чём разница между 1Gi и 1G для memory request?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это одинаковые значения."
+        },
+        {
+          "id": "b",
+          "text": "1Gi = 1073741824 байт (binary, 1024^3), 1G = 1000000000 байт (decimal, 1000^3). Разница около 7%."
+        },
+        {
+          "id": "c",
+          "text": "1Gi — для memory, 1G — для storage."
+        },
+        {
+          "id": "d",
+          "text": "1G больше 1Gi."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Binary (Ki/Mi/Gi) и decimal (K/M/G) suffixes отличаются. Linux всё считает в страницах по 4Ki, поэтому в кластерах принято использовать Ki/Mi/Gi. Разница может проявиться в monitoring (off-by-N байт), в JVM (-Xmx понимает только M/G, не Gi). Договоритесь в команде: для Kubernetes — всегда Mi/Gi.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-01-q5",
+      "type": "multiple-choice",
+      "question": "Pod с initContainer (request 500m CPU) и обычным container (request 200m CPU). Какой effective CPU request scheduler учтёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "700m (просто сумма)"
+        },
+        {
+          "id": "b",
+          "text": "500m (init containers идут последовательно, считается max(init); регулярные containers — sum(regular); итог = max(max(init), sum(regular)))"
+        },
+        {
+          "id": "c",
+          "text": "200m (init не считается)"
+        },
+        {
+          "id": "d",
+          "text": "1000m"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Init containers стартуют последовательно — в каждый момент работает один. Поэтому scheduler берёт max среди init containers. Regular containers работают параллельно — sum. Итоговый Pod request = max(max(initContainers), sum(regularContainers) + sum(sidecarInitContainers)). Здесь: max(500m, 200m) = 500m.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

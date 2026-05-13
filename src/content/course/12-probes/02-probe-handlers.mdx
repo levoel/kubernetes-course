@@ -1,0 +1,212 @@
+---
+title: "Probe handlers: exec, httpGet, tcpSocket, grpc"
+description: "Четыре способа выполнить probe в Kubernetes: exec в контейнере, HTTP GET, TCP connect и native gRPC health checking. Семантика, типовые ошибки и killer момент с массивом command"
+order: 2
+difficulty: "advanced"
+estimatedTime: 22
+topics: ["Probes", "exec", "httpGet", "tcpSocket", "grpc", "health checking"]
+---
+
+# Probe handlers: exec, httpGet, tcpSocket, grpc
+
+В каждом probe (liveness / readiness / startup) указывается **handler** — конкретный механизм, как kubelet будет проверять контейнер. Доступно четыре handlers: `exec`, `httpGet`, `tcpSocket`, `grpc`. Внутри одного probe можно указать **ровно один** handler — иначе validation error. Каждый handler — это своя семантика «healthy», и подбор handler-а критично влияет на корректность.
+
+---
+
+## exec: команда внутри контейнера
+
+`exec` запускает команду внутри namespace контейнера. **Exit code 0** означает success, любой ненулевой — failure. Это самый гибкий handler — позволяет проверить что угодно, что можно выразить shell-командой или утилитой.
+
+```yaml
+livenessProbe:
+  exec:
+    command: ["cat", "/tmp/healthy"]
+  periodSeconds: 10
+```
+
+В этом примере `cat /tmp/healthy` возвращает 0, если файл существует. Если приложение создаёт файл-флаг при готовности и удаляет при критической ошибке — это idiomatic exec probe для batch-воркеров без HTTP-эндпоинтов.
+
+<Callout type="danger">
+`command` — это **array of strings**, не одна string. Если написать `command: "cat /tmp/healthy"` — kubectl покажет validation error, но в `command: ["cat /tmp/healthy"]` ошибки не будет: kubelet попробует выполнить файл с именем "cat /tmp/healthy" (с пробелом!) и получит `executable file not found`. Probe всегда failed, контейнер крашится.
+</Callout>
+
+Шелл-конструкции (pipe, redirect, `&&`) требуют явного запуска shell:
+
+```yaml
+# ПЛОХО — нет shell в этой строке, pipe не работает
+exec:
+  command: ["ps", "aux", "|", "grep", "myapp"]
+
+# ХОРОШО — shell интерпретирует
+exec:
+  command: ["sh", "-c", "ps aux | grep -v grep | grep myapp"]
+```
+
+Также: exec probe **довольно дорогой** — каждый запуск forks процесс в контейнере. Для high-frequency probes (periodSeconds: 1-2) предпочитайте httpGet, если есть HTTP endpoint.
+
+---
+
+## httpGet: HTTP GET на путь
+
+`httpGet` отправляет HTTP GET-запрос. **Статус 200-399** — success, всё остальное (включая connection refused) — failure.
+
+```yaml
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: 8080
+    scheme: HTTP
+    httpHeaders:
+    - name: X-Health-Probe
+      value: kubelet
+  periodSeconds: 5
+```
+
+Поля:
+
+- **path**: URL path. Должен возвращать быстро и легко (никакого DB-запроса).
+- **port**: integer или **именованный port** (если в `containers.ports` есть `name: http`, можно `port: http`).
+- **scheme**: HTTP или HTTPS. По умолчанию HTTP. Для HTTPS — kubelet принимает любой сертификат (TLS verify отключён).
+- **host**: hostname. Default — Pod IP. Меняйте только при странных edge cases (multi-homed Pod).
+- **httpHeaders**: список дополнительных заголовков. Часто нужен `Host:` для virtual host routing или auth-токен (если probe endpoint требует header-based auth).
+
+<DiagramContainer title="httpGet probe: что считается failure" color="amber">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="HTTP 200-399" tooltip="Любой код в диапазоне 200-399 — success. Включая 3xx редиректы — kubelet не следует за ними, но 301/302 считаются healthy. Это решение в коде Kubernetes, на CKAD спрашивают про точные диапазоны.">
+        SUCCESS
+      </DataBox>
+      <DataBox label="HTTP 4xx / 5xx" tooltip="401, 403, 404, 500, 503 — всё failure. Поэтому /healthz endpoint должен быть без auth. Если probe попадает на authenticated route — 401 → restart, даже если app работает.">
+        FAILURE
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="connection refused" tooltip="Процесс ещё не открыл порт (стартует) или упал. kubelet получает ECONNREFUSED — failure. На старте это нормально, поэтому есть initialDelaySeconds и startupProbe.">
+        FAILURE
+      </DataBox>
+      <DataBox label="timeout" tooltip="Запрос не уложился в timeoutSeconds (default 1s). probe FAIL. Если app под нагрузкой — частые timeouts → восприятие, будто app мёртв → рестарт → меньше replicas → больше нагрузка на остальных → cascade.">
+        FAILURE
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## tcpSocket: TCP connect
+
+`tcpSocket` пытается открыть TCP-соединение на указанный порт. **Установка соединения** = healthy, отказ — failure. Никаких данных kubelet не отправляет.
+
+```yaml
+livenessProbe:
+  tcpSocket:
+    port: 5432
+  periodSeconds: 10
+```
+
+Use case: сервисы без HTTP — PostgreSQL, Redis (хотя у Redis есть `redis-cli ping`, exec лучше), legacy TCP-протоколы. Полезен также как **дешёвый** readiness — порт открыт, значит, listener стартовал.
+
+<Callout type="warning">
+TCP-открытый порт **не означает**, что HTTP/protocol-уровень работает. Веб-сервер может accept TCP, но захлёбываться на TLS handshake или возвращать 500 на любой path. На HTTP сервис используйте httpGet, не tcpSocket — это даёт намного больше информации (status code, timeout на response, headers).
+</Callout>
+
+---
+
+## grpc: native gRPC health check (GA с v1.27)
+
+`grpc` — это native поддержка [gRPC Health Checking Protocol](https://github.com/grpc/grpc/blob/master/doc/health-checking.md). kubelet вызывает RPC `grpc.health.v1.Health/Check` и интерпретирует ответ. Без extra-контейнеров, без `grpc_health_probe` бинаря в image — kubelet сам умеет говорить gRPC.
+
+```yaml
+readinessProbe:
+  grpc:
+    port: 9090
+    service: my-service
+  periodSeconds: 5
+```
+
+- **port**: gRPC порт.
+- **service**: имя сервиса для health check. Optional, default — empty string (overall health of the server). gRPC server может реализовать множественные health services (для разных subsystems) — это поле выбирает один.
+
+Условие success — RPC отвечает `SERVING`. `NOT_SERVING`, `UNKNOWN`, или ошибка RPC — failure.
+
+<Callout type="note">
+Приложение должно сам implement gRPC Health Checking Protocol (зарегистрировать `grpc.health.v1.Health` service). В большинстве gRPC библиотек есть готовая реализация: `grpc-health-checking` в Go, `grpc.health.v1.HealthServicer` в Python. Просто HTTP / 2 на порту — не подойдёт.
+</Callout>
+
+До v1.27 (когда `grpc` стал GA) приходилось использовать exec с бинарём [grpc-health-probe](https://github.com/grpc-ecosystem/grpc-health-probe), вкомпилированным в image. Это до сих пор work, и для multi-arch / shim cases может быть нужно — но в новых кластерах native `grpc` handler чище.
+
+---
+
+## Killer момент: exec command — это array
+
+На CKAD типовая опечатка — `command: "sh -c 'cat /tmp/x'"` (строка вместо массива). Probe формально валиден (или валидна сериализация — зависит от конкретной версии), но **семантика искажена**: kubelet попробует exec один файл с длинным именем, а не shell с аргументами.
+
+```yaml
+# ПЛОХО — это не array, kubectl может проявиться по-разному
+exec:
+  command: sh -c "cat /tmp/x"
+
+# ПЛОХО — array из одной длинной строки
+exec:
+  command: ["sh -c cat /tmp/x"]
+# → kubelet exec файл "sh -c cat /tmp/x" → not found → fail
+
+# ХОРОШО — три элемента в array
+exec:
+  command: ["sh", "-c", "cat /tmp/x"]
+```
+
+Проверка после `kubectl apply`:
+
+```bash
+kubectl get pod <name> -o jsonpath='{.spec.containers[0].livenessProbe.exec.command}'
+```
+
+Должен вернуть JSON array из трёх элементов. Если возвращает одну длинную строку — exec не работает как задумано.
+
+---
+
+## Выбор handler-а: short matrix
+
+<DiagramContainer title="Когда какой handler" color="indigo">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="HTTP service" tooltip="httpGet — самый информативный. Status code, timeout на response, headers — всё это даёт kubelet больше сигнала. Endpoint /healthz должен быть без auth, без heavy logic.">
+        httpGet
+      </DataBox>
+      <DataBox label="gRPC service" tooltip="grpc handler с v1.27. Требует, чтобы app implement health checking protocol. До v1.27 — exec с grpc_health_probe бинарём в image.">
+        grpc
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="Legacy TCP / DB" tooltip="tcpSocket для базовой проверки listener-а. Дёшево, но не различает 'TCP open' и 'protocol actually works'. Для PostgreSQL: exec pg_isready информативнее.">
+        tcpSocket
+      </DataBox>
+      <DataBox label="Batch / без HTTP" tooltip="exec с file-flag (touch /tmp/ready при готовности) или с CLI-утилитой (redis-cli ping, pg_isready, custom script).">
+        exec
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+<KnowledgeCheck
+  question="В probe указано command: 'sh -c cat /tmp/healthy' (одна строка). Применится ли probe и что произойдёт?"
+  answer="API server вероятно отвергнет — command должен быть array. Если каким-то путём пройдёт сериализация (или указано как array из одной длинной строки 'sh -c cat /tmp/healthy'), kubelet попробует найти и запустить файл с именем 'sh -c cat /tmp/healthy' (с пробелами в имени) — fail, executable not found. Probe всегда failed → restart loop. Правильно: command: ['sh', '-c', 'cat /tmp/healthy'] — три элемента."
+/>
+
+<KnowledgeCheck
+  question="HTTP service на порту 8080 возвращает 401 на endpoint /api/health (требует auth). Использован httpGet probe на этот endpoint. Что произойдёт?"
+  answer="kubelet получает 401, это не входит в диапазон 200-399, probe FAIL. Если это livenessProbe — контейнер будет рестартован после failureThreshold. Если readinessProbe — Pod вырезан из Endpoints. Решение: использовать unauth endpoint /healthz (или подобный), либо передать токен через httpHeaders в spec probe."
+/>
+
+<KnowledgeCheck
+  question="Для gRPC сервиса использован tcpSocket probe на порт 9090 (тот же, где gRPC). Зависит ли probe от того, что приложение действительно отвечает по gRPC?"
+  answer="Нет. tcpSocket проверяет только установку TCP-соединения. Если gRPC server открыл порт но завис, или отвечает UNAVAILABLE на все RPC — tcpSocket всё равно PASS, так как listener accept-ит. Это false-positive. Правильно: grpc handler (v1.27+) который вызывает grpc.health.v1.Health/Check и проверяет статус SERVING. До v1.27 — exec с grpc_health_probe."
+/>
+
+<KnowledgeCheck
+  question="Внутри одного probe можно указать несколько handlers (httpGet и exec одновременно)?"
+  answer="Нет. Probe должен содержать ровно один handler. API server отвергнет манифест с двумя handlers (validation error). Если нужно проверить две вещи одновременно — лучше написать один endpoint, который агрегирует проверки, либо разнести по разным probes (но даже это редко имеет смысл — readiness и liveness служат разным целям)."
+/>

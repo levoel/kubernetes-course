@@ -1,0 +1,136 @@
+{
+  "lessonSlug": "17-helm-kustomize/_exam",
+  "moduleId": "17-helm-kustomize",
+  "_meta": {
+    "idPrefix": "k8s-m17-exam",
+    "description": "Module-wide exam: 9 hard questions covering Helm и Kustomize. IDs: k8s-m17-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m17-exam-q1",
+      "type": "multiple-choice",
+      "question": "helm install web bitnami/nginx --set replicaCount=10 --set image.tag=1.25. Через week делаешь helm upgrade web bitnami/nginx --version 16.0.0 --set image.tag=1.26 (без -f и без --reuse-values). Что произойдёт с replicaCount?",
+      "options": [
+        { "id": "a", "text": "replicaCount останется 10 — Helm всегда reuse" },
+        { "id": "b", "text": "replicaCount сбросится на default из chart-а (1 или 3 обычно). При смене chart версии Helm применяет --reset-values поведение: использует defaults нового chart-а + текущие -f/--set. Custom replicaCount теряется. Также image.tag=1.25 парсится как float 1.25 — может стать проблемой если registry ожидает string. Production fixes: всегда хранить values.yaml в git и передавать -f при каждой operation, --set-string для image tags" },
+        { "id": "c", "text": "Helm выдаст error: нельзя upgrade без --reuse-values" },
+        { "id": "d", "text": "replicaCount станет 0" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Двойная проблема. (1) --reset-values неявно при смене chart версии: replicaCount=10 из install потеряется, станет default из chart 16.0.0. (2) image.tag=1.25 через --set парсится как float (auto-detection типа). После рендера в манифесте image будет nginx:1.25, что может работать с Docker registry, но в edge cases (--set image.tag=2 → integer) ломается. Best practice: values.yaml в git с все custom values как quoted strings (image: { tag: \"1.25\" }), --set только для CI-injected переменных типа git SHA. При каждом helm upgrade передавать -f values.yaml, не полагаться на --reuse-values (которое может потерять values если --reset переопределён неявно).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m17-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pre-upgrade hook делает ALTER TABLE users DROP COLUMN email. После upgrade обнаружили баг, делаем helm rollback. К чему приведёт?",
+      "options": [
+        { "id": "a", "text": "Helm автоматически выполнит CREATE COLUMN" },
+        { "id": "b", "text": "App ломается. helm rollback восстанавливает rendered manifests target-ревизии, но hooks НЕ tracked в release — никакого inverse migration. Старый код (revision до DROP) запускается, пытается читать email column — SQL error на каждом запросе. Pattern fix: expand-then-contract migrations. (1) Add nullable column. (2) Deploy code reading/writing. (3) Backfill. (4) Через несколько релизов — remove. НИКОГДА destructive migrations в pre-upgrade hook" },
+        { "id": "c", "text": "Helm выдаст error при rollback потому что hooks выполнились" },
+        { "id": "d", "text": "PV snapshot восстановит DB автоматически" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Critical pitfall с hooks. Helm hooks — это not tracked resources: они создаются, выполняются, опционально удаляются (delete-policy). helm get manifest не показывает hooks. helm rollback не запускает inverse hooks — он только восстанавливает rendered manifests target-ревизии. DESTRUCTIVE миграции в hooks делают rollback невозможным (или ломающим). Pattern: expand-then-contract. Schema evolution: (1) Add nullable column (старый код игнорирует). (2) Deploy app version, который читает/пишет колонку. (3) Backfill data (отдельный one-time Job). (4) Через 1-2 релиза — contract: сделать non-null или удалить старую колонку. Это правило 1 для всех schema migrations в системах с rolling deploy + rollback capability.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m17-exam-q3",
+      "type": "multiple-choice",
+      "question": "Команда обновила data в ConfigMap через helm upgrade. Deployment не перезапустился, Pods продолжают использовать старый config. Почему?",
+      "options": [
+        { "id": "a", "text": "K8s API недостаточно быстр" },
+        { "id": "b", "text": "По умолчанию изменение ConfigMap не trigger-ит rolling update Deployment-а. Deployment ссылается на ConfigMap by name — name тот же — pod template hash не меняется — нет update. Pods продолжают использовать старые data (env vars cached в memory, mount-ed snapshot файла). Solution: добавить annotation checksum/config: {{ include (print $.Template.BasePath \"/configmap.yaml\") . | sha256sum }} в pod template. При изменении content hash меняется, pod template digest меняется, Deployment делает rolling update. Это must-have pattern для всех Helm charts с ConfigMap" },
+        { "id": "c", "text": "ConfigMap immutable в Helm" },
+        { "id": "d", "text": "Нужен флаг helm upgrade --restart-pods" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это известный pitfall в Helm. Deployment ссылается на ConfigMap by name (envFrom.configMapRef.name или volumes.configMap.name). При обновлении ConfigMap data — name остаётся тот же — Deployment не видит изменения — Pods не пересоздаются. Pods продолжают с старыми env vars (cached) или mount-нутым snapshot (volumes обновляются eventual, но в memory app уже cached). Solution — checksum/config annotation в pod template metadata. При render template SHA256 hash от ConfigMap content становится annotation value. При изменении content — hash меняется — annotation меняется — pod template hash в Deployment status меняется — rolling update. В Kustomize это решено elegantly через configMapGenerator с hash suffix в имени resource.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-exam-q4",
+      "type": "multiple-choice",
+      "question": "Удалили Release Secret вручную (kubectl delete secret sh.helm.release.v1.web.v1). Что с release web?",
+      "options": [
+        { "id": "a", "text": "Все resources release удалились" },
+        { "id": "b", "text": "Helm 'забыл' про release. helm list его не показывает. helm uninstall web не работает (Helm не знает что чистить). helm upgrade web ./chart выдаёт 'release: not found'. Но K8s resources, созданные Helm (Deployment, Service, ConfigMap) — остались работать в кластере. Чтобы исправить: либо kubectl delete по labels (app.kubernetes.io/managed-by=Helm,app.kubernetes.io/instance=web), либо helm install web ./chart --replace (создаст release заново, adopt существующие resources)" },
+        { "id": "c", "text": "Helm автоматически восстановит Secret из etcd" },
+        { "id": "d", "text": "Все revisions release будут удалены" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Release Secrets — единственный source of truth для Helm о release state. Удаление руками = потеря state. Helm 'забывает' релиз: helm list не видит, helm uninstall/upgrade выдают 'release not found'. Но resources в кластере (Deployment, Service и т.д.) — остались работать. Они существуют как обычные K8s objects, просто без Helm управления. Recovery options: (1) kubectl delete manual по labels — Helm маркирует resources labels app.kubernetes.io/managed-by=Helm, app.kubernetes.io/instance=<release>. (2) helm install web ./chart --replace — пытается создать release заново и adopt существующие resources. (3) Restore Secret из backup если был. Lesson: никогда не удалять Release Secrets вручную, использовать helm uninstall.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m17-exam-q5",
+      "type": "multiple-choice",
+      "question": "configMapGenerator vs обычный ConfigMap manifest в Kustomize. Какая killer-фича заставляет выбирать generator?",
+      "options": [
+        { "id": "a", "text": "Generator быстрее обрабатывается apiserver-ом" },
+        { "id": "b", "text": "Generator создаёт ConfigMap с hash suffix в имени (app-config-abc123, где abc123 — SHA256 от content). При изменении data — новый hash — новое имя — это уже другой immutable ресурс. Kustomize автоматически обновляет references на новое имя в Deployment env/volumes. K8s видит изменение pod template — делает rolling update автоматически. Без generator (обычный ConfigMap manifest) — name remains same on update, references same, нет automatic rollout (та же проблема, что в Helm с checksum annotation)" },
+        { "id": "c", "text": "Generator поддерживает encryption, ConfigMap нет" },
+        { "id": "d", "text": "Generator работает с любым namespace, ConfigMap только с default" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "configMapGenerator hash suffix — это elegant pattern для immutable config rollout. Mechanism: (1) Kustomize generate-ит ConfigMap из literals/files/envs, имя = <base>-<SHA256(content)[:n]>. (2) Все references в pod template (envFrom, volumes.configMap.name) автоматически переписываются на это имя. (3) При изменении content — hash меняется — новое имя для ConfigMap — references меняются — pod template hash изменён — Deployment rolling update. Сравнение с Helm: там это требует manual annotation checksum/config с sha256sum от include содержимого ConfigMap. Generator делает это automatic + immutable resources (каждая версия — новый объект). Side effect: orphan старых ConfigMaps — cleanup через kubectl prune (alpha) или labels-based delete.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-exam-q6",
+      "type": "multiple-choice",
+      "question": "Helm template имеет {{ toYaml .Values.resources | nindent 12 }} под spec.template.spec.containers[].resources. Программист убрал nindent. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "YAML станет более компактным" },
+        { "id": "b", "text": "Helm template отрендерит content .Values.resources с indent 0 (как возвращает toYaml). В template он попадёт без отступа, ломая YAML структуру parent. Apiserver error при apply: 'mapping values are not allowed in this context' или 'unmarshal errors'. nindent N делает: добавить leading newline, indent каждой line на N пробелов. Это критично для правильной вложенности в YAML hierarchy" },
+        { "id": "c", "text": "Helm автоматически добавит правильный indent" },
+        { "id": "d", "text": "Ничего, Helm autoformat YAML" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "toYaml — это plain serialization map → YAML string с indent 0. Если результат подставляется в template под parent с indent > 0 (например, spec.template.spec.containers[].resources — это глубокая вложенность, indent 12 для resources block) — без nindent YAML структура поломается. nindent 12 добавляет '\\n' + 12 пробелов в начало каждой line — теперь рендеренный YAML корректно вкладывается. Без nindent: 'resources:\\n  limits:...' попадёт inline без выравнивания, parent YAML начнётся с 'resources:' на indent 0 — apiserver выдаст 'mapping values are not allowed in this context' или подобное. nindent — must-have pattern везде, где toYaml используется в template.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-exam-q7",
+      "type": "multiple-choice",
+      "question": "На production пользуются GitOps через ArgoCD. Какое утверждение про Helm vs Kustomize в GitOps ВЕРНО?",
+      "options": [
+        { "id": "a", "text": "ArgoCD работает только с Helm" },
+        { "id": "b", "text": "ArgoCD/Flux нативно поддерживают оба. Можно даже комбинировать: Kustomize over Helm (kustomization.yaml с helmCharts блок, который рендерит chart, потом patches поверх). Kustomize более GitOps-friendly из-за stateless природы (git = state, никаких Release Secrets в кластере). Helm в GitOps работает через две модели: (1) ArgoCD сам запускает helm template — нужны managed credentials, нет Release Secrets. (2) Rendered Helm — git хранит результат helm template — теряем helm rollback, но получаем простоту. Большинство team выбирают одно из подходов" },
+        { "id": "c", "text": "Kustomize не работает с GitOps" },
+        { "id": "d", "text": "Combine Helm + Kustomize невозможен" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ArgoCD и Flux — два major GitOps tools, оба поддерживают Helm и Kustomize нативно. ArgoCD Application манифест: source может быть Helm chart (с values inline или valuesFiles) или Kustomize directory. Flux: HelmRelease CRD для Helm, Kustomization CRD для Kustomize. Combine pattern (Kustomize over Helm): kustomization.yaml с helmCharts блоком, который вызывает helm template для third-party chart, затем Kustomize применяет patches к rendered output. Преимущества: стандартизация на готовом chart + flexibility patches для env-specific tweaks. В GitOps Kustomize обычно предпочтительнее из-за stateless природы (git как single source of truth, никаких Release Secrets, идемпотентность apply). Helm в GitOps usable, но добавляет дополнительный state layer.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-exam-q8",
+      "type": "multiple-choice",
+      "question": "На CKAD задание: установить chart bitnami/redis в namespace data, с replicaCount=3, image.tag=7.2 (как string), и подождать пока Pods станут Ready. Команда?",
+      "options": [
+        { "id": "a", "text": "helm deploy bitnami/redis -n data --replicas 3" },
+        { "id": "b", "text": "helm install my-redis bitnami/redis --namespace data --create-namespace --set replicaCount=3 --set-string image.tag=7.2 --wait --timeout 5m. --set-string чтобы image.tag не парсился как float. --wait блокирует CLI пока все resources Ready. --timeout 5m таймаут wait. Verify: kubectl get pods -n data, helm list -n data, helm status my-redis -n data" },
+        { "id": "c", "text": "kubectl install helm bitnami/redis --namespace data" },
+        { "id": "d", "text": "helm setup bitnami/redis -n data --replicas 3 --wait" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Полная команда: helm install <RELEASE> <CHART> [flags]. helm install my-redis bitnami/redis --namespace data --create-namespace --set replicaCount=3 --set-string image.tag=7.2 --wait --timeout 5m. Ключевые флаги: (1) <RELEASE> — произвольное имя release (my-redis, redis-cache, etc). (2) --namespace data + --create-namespace если ns не existed. (3) --set для overrides, --set-string для принудительного string (image tag 7.2 не float). (4) --wait — блокирует CLI пока все resources в Ready состоянии (Deployment available, Pods Ready, etc). (5) --timeout 5m — как долго ждать --wait. CKAD pattern: после install verify через kubectl get pods и helm list. Possible additions: --atomic для auto-rollback при failure (важно в CI).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-exam-q9",
+      "type": "multiple-choice",
+      "question": "Чарт упрямо рендерит replicas: '3' (string) вместо 3 (integer), apiserver выдаёт error. Какая наиболее вероятная причина и fix?",
+      "options": [
+        { "id": "a", "text": "Bug в Helm — нужно обновить версию" },
+        { "id": "b", "text": "Quote function или quotes в template превращают integer в string. Например: replicas: {{ .Values.replicaCount | quote }} или replicas: \"{{ .Values.replicaCount }}\". Quote оборачивает в кавычки, делая string. Apiserver: 'spec.replicas in body must be of type integer'. Fix: убрать quote/quotes: replicas: {{ .Values.replicaCount }}. Если values.yaml имеет replicaCount: 3 (без quotes — integer) — это сразу сработает. Если есть risk что value придёт как string — replicas: {{ .Values.replicaCount | int }} принудительный cast" },
+        { "id": "c", "text": "kubectl кешит старый manifest" },
+        { "id": "d", "text": "Apiserver неправильно интерпретирует YAML" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Classic Helm pitfall: type-related errors после render. Случаи: (1) Template содержит {{ .Values.x | quote }} — quote оборачивает в '\"...\"', превращая в string. (2) Template содержит '{{ .Values.x }}' с quotes вокруг — string. (3) Values.yaml имеет replicaCount: \"3\" (с quotes — string). (4) --set replicaCount=3 даёт integer, --set-string replicaCount=3 даёт string. Apiserver validate-ит против OpenAPI schema: spec.replicas должно быть integer. Любое из выше приводит к 'must be of type integer'. Fix: убрать quote и quotes из template, проверить values.yaml — replicaCount: 3 (без quotes). Для безопасности — {{ .Values.replicaCount | int }} принудительный cast. В Kustomize таких ошибок не бывает — типы сохраняются natively через YAML structure.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

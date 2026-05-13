@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "14-security/04-pod-security-standards",
+  "moduleId": "14-security",
+  "_meta": {
+    "idPrefix": "k8s-m14-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m14-04-q1",
+      "type": "multiple-choice",
+      "question": "Namespace помечен enforce=restricted. Pod создаётся с runAsNonRoot: true и capabilities.drop: [ALL], но без allowPrivilegeEscalation: false. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod создастся — PSA проверяет только часть правил."
+        },
+        {
+          "id": "b",
+          "text": "Pod создастся, но с предупреждением."
+        },
+        {
+          "id": "c",
+          "text": "Admission deny — kubectl apply вернёт ошибку. Restricted требует все четыре поля."
+        },
+        {
+          "id": "d",
+          "text": "Pod создастся, и через 60 секунд PSA удалит его."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Restricted требует ВСЕ: runAsNonRoot true, allowPrivilegeEscalation false, capabilities drop ALL, seccompProfile RuntimeDefault. Отсутствие любого — нарушение. Admission controller отвергает запрос на создание Pod, kubectl apply возвращает error.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-04-q2",
+      "type": "multiple-choice",
+      "question": "Какой режим PSA используется для безопасного rollout restricted policy в namespace с legacy apps?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Сразу enforce=restricted — нужно как можно быстрее."
+        },
+        {
+          "id": "b",
+          "text": "Сначала warn=restricted (и audit=restricted) для discovery, затем enforce после исправления нарушений."
+        },
+        {
+          "id": "c",
+          "text": "Только audit=restricted, navсегда."
+        },
+        {
+          "id": "d",
+          "text": "Снять все label с namespace и поставить кластер в read-only."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Production playbook: 1) warn + audit на restricted — kubectl warnings + audit log без блокировки. 2) Исправить SecurityContext в манифестах. 3) После полного rollout — enforce=restricted. Прыжок сразу в enforce ломает существующие workloads при recreation: новые Pods не создаются.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-04-q3",
+      "type": "multiple-choice",
+      "question": "CNI DaemonSet использует hostNetwork и privileged: true. Где правильно его деплоить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "В любом namespace с enforce=restricted — PSA автоматически разрешит system Pods."
+        },
+        {
+          "id": "b",
+          "text": "В namespace kube-system или dedicated namespace с label pod-security.kubernetes.io/enforce: privileged."
+        },
+        {
+          "id": "c",
+          "text": "В namespace default — для CNI это безопасно."
+        },
+        {
+          "id": "d",
+          "text": "Без namespace — cluster-scoped Pods не проходят через PSA."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CNI принципиально не может пройти baseline/restricted — ему нужен hostNetwork и privileged для настройки интерфейсов node. Решение: dedicated namespace с enforce=privileged. Это явный документированный 'тут разрешён full host access'. PSA не делает exemption для system Pods automatically.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-04-q4",
+      "type": "multiple-choice",
+      "question": "Что заменило PodSecurityPolicy и почему?",
+      "options": [
+        {
+          "id": "a",
+          "text": "RBAC заменил — PSP больше не нужен."
+        },
+        {
+          "id": "b",
+          "text": "Pod Security Admission (PSA), GA с v1.25 — простые namespace labels вместо сложных RBAC bindings PSP."
+        },
+        {
+          "id": "c",
+          "text": "Network Policies заменили."
+        },
+        {
+          "id": "d",
+          "text": "PodSecurityPolicy всё ещё используется в v1.35."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PSP был сложен: требовал RBAC bindings (use verb на PSP) для SA Pod. Если SA не имел use — Pod падал. Ordering policies был неочевиден, dry-run отсутствовал. PSA — built-in admission controller, простые namespace labels, audit/warn modes для безопасного rollout. PSP удалён в v1.25.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-04-q5",
+      "type": "true-false",
+      "question": "PSA проверяет уже запущенные Pods и удаляет их при изменении namespace label на более строгий уровень.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "PSA — admission controller, проверяет только при создании / обновлении Pod. Уже запущенные Pods продолжают работать. Но при их rolling restart (deployment update, scaling, node drain) новые Pods не пройдут admission. Это значит deployment может остаться без healthy replicas — поэтому warn+audit перед enforce.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

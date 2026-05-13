@@ -1,0 +1,57 @@
+{
+  "lessonSlug": "01-kubernetes-landscape/03-ckad-exam-format",
+  "moduleId": "01-kubernetes-landscape",
+  "_meta": { "idPrefix": "k8s-m01-03" },
+  "questions": [
+    {
+      "id": "k8s-m01-03-q1",
+      "type": "multiple-choice",
+      "question": "Какой домен CKAD имеет самый большой вес и что в него входит?",
+      "options": [
+        { "id": "a", "text": "Application Design and Build — 20%: multi-container patterns, Job/CronJob, Dockerfile" },
+        { "id": "b", "text": "Services and Networking — 30%: Services, Ingress, NetworkPolicy, DNS" },
+        { "id": "c", "text": "Application Environment, Configuration and Security — 25%: ConfigMaps, Secrets, ServiceAccount, SecurityContext, RBAC, Resource limits" },
+        { "id": "d", "text": "Application Observability and Maintenance — 25%: probes, logging, debugging" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Самый большой домен CKAD — Application Environment, Configuration and Security с весом 25%. В него входит широкий набор: ConfigMaps и Secrets, ServiceAccount, SecurityContext (runAsUser, capabilities, readOnlyRootFilesystem), Resource limits/requests (Guaranteed/Burstable/BestEffort QoS), базовый RBAC (Role/RoleBinding). Полное распределение: Application Design and Build — 20%, Application Deployment — 20%, Application Observability and Maintenance — 15%, Application Environment, Configuration and Security — 25%, Services and Networking — 20%. Стратегия подготовки: начинайте с домена 4 (самый большой и широкий) и Services/Networking (вместе 45% веса). Веса в реальной выборке задач примерны, но в среднем распределение совпадает с curriculum.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-03-q2",
+      "type": "multiple-choice",
+      "question": "Какой из этих ресурсов разрешено открывать во время CKAD-экзамена?",
+      "options": [
+        { "id": "a", "text": "Stack Overflow — для поиска готовых YAML-примеров" },
+        { "id": "b", "text": "kubernetes.io/docs — официальная документация Kubernetes" },
+        { "id": "c", "text": "Личный GitHub gist с подготовленными манифестами" },
+        { "id": "d", "text": "ChatGPT для генерации YAML по описанию задачи" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Во время CKAD-экзамена разрешён доступ ТОЛЬКО к официальной документации, контролируемой через PSI Secure Browser. Разрешённые ресурсы: (1) kubernetes.io/docs — основная документация; (2) kubernetes.io/blog — официальный блог; (3) helm.sh/docs — документация Helm; (4) github.com/kubernetes/ — официальные репозитории (kubernetes/website, kubernetes/examples). Stack Overflow, ChatGPT, личные конспекты, gists, Medium, dev.to, Reddit, Telegram-чаты — ЗАПРЕЩЕНЫ. PSI Secure Browser детектирует попытку открыть запрещённый ресурс и автоматически терминирует экзамен без возврата денег. Подготовительная стратегия: натренировать быстрый поиск по kubernetes.io по ключевым словам (pod-security-standards, network-policies, configmap), bookmark часто используемые страницы Reference / Concepts.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-03-q3",
+      "type": "multiple-choice",
+      "question": "Сколько времени даётся на CKAD-экзамен и какой проходной балл?",
+      "options": [
+        { "id": "a", "text": "3 часа, проходной 75%" },
+        { "id": "b", "text": "2 часа, проходной 66%" },
+        { "id": "c", "text": "90 минут, проходной 70%" },
+        { "id": "d", "text": "2 часа, проходной 80%" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CKAD длится 2 часа (120 минут) и требует 66% для прохождения. Эти цифры стоит запомнить точно. На 15-20 задач в среднем приходится ~6 минут на задачу — короткие читаются за 2 минуты, длинные требуют 10-15 минут. Время на чтение инструкций (5-10 минут) включается в общие 2 часа. Экзамен остановится автоматически по таймеру — никаких пауз, никаких туалетов, никакого подключения второго монитора. Стоимость $445 включает 1 free retake (12 месяцев на повторную попытку), плюс 2 попытки killer.sh simulator. Валидность сертификата — 2 года (раньше было 3, унифицировано с другими CNCF-сертами после 01.04.2024). Веса задач разные: от 2 до 13 баллов; если задача залипает, помечайте flag for review и идите дальше — потеря времени на одной задаче часто стоит дороже её весомости.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-03-q4",
+      "type": "true-false",
+      "question": "CKAD и CKA фокусируются на одной и той же области: оба требуют умения настраивать kubeadm, делать etcd backup и ротировать сертификаты в кластере.",
+      "correctAnswer": false,
+      "explanation": "Утверждение неверно: CKAD и CKA — разные сертификации с разным фокусом. CKAD (Certified Kubernetes Application Developer) — developer-фокус: пишем манифесты, деплоим приложения, дебажим Pod-ы, проектируем workload-паттерны. CKAD НЕ требует знаний по настройке кластера. CKA (Certified Kubernetes Administrator) — administrator-фокус: поднимаем кластер через kubeadm, etcd backup/restore, kubelet TLS bootstrap, kubeadm upgrade, troubleshooting сломанного кластера. CKAD-инженер вызывает эти команды редко или никогда. CKS (Certified Kubernetes Security Specialist) — третья сертификация со security-фокусом (Falco, image scanning, OPA Gatekeeper, network policies в depth), требует уже сданный CKA как пререкуизит. Все три тоже отличаются глубиной: CKA сложнее CKAD, CKS требует двух предыдущих знаний. Этот курс готовит к CKAD и не покрывает kubeadm install или etcd backup — это вне scope.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

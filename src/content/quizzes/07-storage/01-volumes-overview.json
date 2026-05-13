@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "07-storage/01-volumes-overview",
+  "moduleId": "07-storage",
+  "_meta": {
+    "idPrefix": "k8s-m07-01",
+    "description": "Use IDs: k8s-m07-01-q1, k8s-m07-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m07-01-q1",
+      "type": "multiple-choice",
+      "question": "Pod имеет три контейнера и один emptyDir volume. Контейнер A пишет файл в /shared/data.txt. Контейнер B читает /shared/data.txt. Контейнер A крашится и перезапускается. Что увидит контейнер B после рестарта A?",
+      "options": [
+        { "id": "a", "text": "Пустую директорию — emptyDir пересоздаётся при рестарте контейнера" },
+        { "id": "b", "text": "Файл с данными от A на момент перед крашем — emptyDir живёт на уровне Pod, переживает рестарт контейнера" },
+        { "id": "c", "text": "Файл, но с empty содержимым — данные стираются, структура остаётся" },
+        { "id": "d", "text": "Зависит от настройки emptyDir.lifecycle" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Volume scope в Kubernetes — это Pod scope, а не container scope. emptyDir создаётся при создании Pod-а и удаляется при удалении Pod-а. Рестарт контейнера (когда kubelet видит crash и пересоздаёт процесс по restartPolicy) НЕ затрагивает volume — это просто новый процесс контейнера на той же файловой системе volume. Поэтому контейнер B продолжает видеть все файлы, которые A записал до краша. Это и есть основная цель Pod-scoped volumes: возможность для контейнеров shared state и переживать container restart. Volume пропадёт только когда удалится сам Pod (kubectl delete pod, или eviction, или scale down).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-01-q2",
+      "type": "multiple-choice",
+      "question": "Pod использует emptyDir с medium: Memory без sizeLimit. Memory limit Pod-а: 1Gi. Приложение записывает 800Mi в tmpfs и использует 400Mi heap. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Всё работает нормально — tmpfs не считается в memory limit Pod-а" },
+        { "id": "b", "text": "Pod будет OOMKilled — tmpfs занимает место в memory budget Pod-а (800+400=1200Mi > 1024Mi)" },
+        { "id": "c", "text": "Запись в tmpfs упадёт с ENOSPC, но Pod останется живым" },
+        { "id": "d", "text": "Kubelet evict-нет Pod с reason DiskPressure" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Самая частая ловушка с emptyDir в RAM. medium: Memory использует tmpfs — файловую систему, целиком расположенную в RAM. Память, занятая файлами в tmpfs, считается в общий memory usage cgroup-а Pod-а (как и heap, stack, anonymous memory приложения). Итого: 800Mi tmpfs + 400Mi heap = 1200Mi, что превышает limit 1024Mi (1Gi). cgroup memory controller отправляет SIGKILL процессу, kubelet рапортует OOMKilled (exit code 137). Многие разработчики думают, что tmpfs — это 'отдельная зона', не связанная с memory limit. Это неверно. Решения: (1) sizeLimit на emptyDir меньше memory limit с запасом для heap; (2) использовать emptyDir на disk (без medium: Memory); (3) увеличить memory limit.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-01-q3",
+      "type": "true-false",
+      "question": "hostPath volume автоматически удаляется вместе с Pod-ом, как emptyDir.",
+      "correctAnswer": false,
+      "explanation": "hostPath монтирует существующую директорию или файл с самой node. Это никогда не управляемое со стороны K8s storage — путь живёт на node независимо от существования Pod-а. Удаление Pod-а никак не затрагивает данные на хосте. Это и риск (предыдущие Pod-ы могли оставить мусор или sensitive data), и преимущество для определённых паттернов: log collectors монтируют /var/log/ и читают логи всех приложений на node — эти логи остаются после удаления Pod-а. С точки зрения security hostPath даёт Pod-у доступ к файловой системе хоста, что в multi-tenant кластерах должно быть запрещено через Pod Security Standards (Baseline и Restricted profiles блокируют hostPath).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-01-q4",
+      "type": "multiple-choice",
+      "question": "Зачем нужен projected volume и в каких случаях он лучше нескольких отдельных volumeMounts?",
+      "options": [
+        { "id": "a", "text": "Чтобы сэкономить cluster storage — projected использует меньше ресурсов" },
+        { "id": "b", "text": "Чтобы объединить несколько источников (ConfigMap, Secret, downwardAPI, ServiceAccount token) в один mountPath; полезно когда приложение ожидает 'всю конфигурацию в одной папке', и для bound service account tokens с audience" },
+        { "id": "c", "text": "Чтобы шифровать данные — projected делает on-disk encryption" },
+        { "id": "d", "text": "Чтобы автоматически refresh-ить значения — обычные ConfigMap mount не обновляются" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "projected volume — это композиция источников в один mount path. sources может содержать список из ConfigMap, Secret, downwardAPI, serviceAccountToken. Контейнер видит в одном директории файлы из всех источников. Use cases: (1) приложение ожидает single config directory (как многие legacy apps) — кладём всё через projected, а не три разных mountPath; (2) bound ServiceAccount tokens с audience и expirationSeconds (современная замена legacy automountServiceAccountToken) — стандартно делается через projected + serviceAccountToken source; (3) удобство — меньше volumes/volumeMounts entries в Pod spec. projected не делает encryption, не экономит ресурсы и не auto-refresh-ит больше, чем обычные volume mounts (хотя bound SA tokens действительно refresh-ятся kubelet-ом).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-01-q5",
+      "type": "multiple-choice",
+      "question": "В чём разница между Pod restart (рестарт контейнера) и Pod recreation (удаление Pod-а и создание нового) с точки зрения сохранения данных в emptyDir?",
+      "options": [
+        { "id": "a", "text": "Никакой разницы — оба сценария сохраняют данные" },
+        { "id": "b", "text": "Никакой разницы — оба теряют данные" },
+        { "id": "c", "text": "Pod restart: данные emptyDir сохраняются (volume на уровне Pod). Pod recreation: данные теряются (новый Pod = новый Pod UID = новый emptyDir)" },
+        { "id": "d", "text": "Pod restart теряет данные, Pod recreation сохраняет (через имя)" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Это ключевая концепция volume lifecycle. Pod restart — это когда kubelet перезапускает контейнер внутри уже существующего Pod-а (например, контейнер вышел с exit code 1 при restartPolicy: Always, или Liveness probe failed). Pod UID остаётся прежний, volume на /var/lib/kubelet/pods/<uid>/volumes остаётся, новый процесс контейнера видит те же файлы. Pod recreation — это когда сам Pod был удалён (kubectl delete pod, eviction, scaling, новая ревизия Deployment) и создан заново. У нового Pod-а другой UID, kubelet создаёт fresh директорию volumes — emptyDir пустой. Из этого следует: emptyDir подходит для scratch state, переживающего container crash, но НЕ подходит для данных, которые должны пережить Pod recreation. Для последнего нужен PVC (persistent volume).",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

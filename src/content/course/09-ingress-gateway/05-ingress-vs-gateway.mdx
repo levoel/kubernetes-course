@@ -1,0 +1,418 @@
+---
+title: "Ingress vs Gateway API: выбор и migration"
+description: "Side-by-side сравнение. L4 routing, role separation, vendor lock-in, gRPC, cross-NS. Когда что использовать на 2026: Ingress для existing, Gateway API для новых проектов. Migration paths. Ingress НЕ deprecated — оба могут жить параллельно."
+order: 5
+difficulty: "intermediate"
+estimatedTime: 18
+topics: ["Ingress", "Gateway API", "Migration", "Trade-offs", "Production patterns"]
+---
+
+# Ingress vs Gateway API: выбор и migration
+
+Если Gateway API лучше во всём, зачем держать Ingress? Если Ingress работает, зачем мигрировать на Gateway API? На 2026 правильный ответ — **держать оба и понимать, когда какой использовать**. Ingress остаётся, Gateway API — дополняет, не заменяет.
+
+Этот урок — про практический выбор и migration paths.
+
+---
+
+## Side-by-side сравнение
+
+| Аспект | Ingress | Gateway API |
+| --- | --- | --- |
+| **API maturity** | GA с v1 (2019) | GA с v1.0 (2023), Core stable с v1.1 (2024) |
+| **API version** | `networking.k8s.io/v1` | `gateway.networking.k8s.io/v1` |
+| **Объектов** | 1 (Ingress) + IngressClass | 3+ (Gateway, HTTPRoute, GatewayClass) |
+| **L7 routing** | HTTP/HTTPS только | HTTP, HTTPS, gRPC native |
+| **L4 routing** | Нет | TCP, UDP, TLS passthrough |
+| **gRPC** | Только через annotations | GRPCRoute first-class |
+| **Role separation** | Слабая (один объект) | Сильная (3 объекта, разные роли) |
+| **Cross-NS routing** | Нет | Да через ReferenceGrant |
+| **Cross-NS TLS Secret** | Нет | Да через ReferenceGrant |
+| **Vendor-specific tuning** | Annotations (lock-in) | Native types + ExtensionRef |
+| **Weighted routing (canary)** | Через annotations | `backendRefs[].weight` native |
+| **Request mirroring** | Только через annotations | `RequestMirror` filter native |
+| **Status / conditions** | Минимально | Богатые, per-listener / per-parentRef |
+| **CRD installation** | Встроен в Kubernetes | Нужно ставить отдельно |
+| **CKAD curriculum** | С самого начала | С v1.33 (~2025) |
+| **Production maturity (2026)** | Очень высокая | Высокая, но новее |
+
+---
+
+## Когда что использовать
+
+### Используйте Ingress, если:
+
+- **Существующий setup** работает, нет проблем — не надо чинить то, что не сломано
+- Только HTTP/HTTPS workloads, простые routing-правила
+- Команда уже знает Ingress, экспертиза вокруг nginx annotations
+- Кластер ограничен ресурсами и не хочется устанавливать дополнительные CRD и controllers
+- На CKAD-экзамене — ваше main expertise должно быть в Ingress
+
+### Используйте Gateway API, если:
+
+- **Новый проект**, greenfield
+- Нужен **L4 routing** (TCP/UDP — БД, MQ, kafka, custom protocols)
+- Нужен **gRPC routing** с матчингом по service/method
+- Нужно **cross-namespace routing** (платформа в одном NS, app в другом)
+- Хотите native **canary deployments** через weight
+- Несколько команд делят Ingress controller и наступают друг другу на ноги — нужен role separation
+- Хочется уйти от vendor lock-in через annotations
+
+### Используйте оба, если:
+
+- В кластере legacy Ingress, новые проекты пишут на Gateway API. **Контроллеры могут поддерживать оба одновременно** (ingress-nginx, Istio, Cilium).
+
+<Callout type="note">
+Ingress **не deprecated**. Kubernetes SIG-Network явно подтверждает: Ingress API остаётся, поддерживается, новые версии Kubernetes не сломают его. Gateway API — это эволюция, не замена. У вас нет дедлайна на миграцию.
+</Callout>
+
+---
+
+## Где Gateway API ощутимо лучше
+
+### 1. Canary deployments без annotations
+
+**Ingress (с nginx canary annotations):**
+
+```yaml
+# Стабильный Ingress
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-stable
+spec:
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: api-v1, port: { number: 80 } }
+---
+# Canary через annotations (nginx-specific)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-canary
+  annotations:
+    nginx.ingress.kubernetes.io/canary: "true"
+    nginx.ingress.kubernetes.io/canary-weight: "10"
+spec:
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: api-v2, port: { number: 80 } }
+```
+
+Два Ingress, vendor-specific аннотации, работает только в nginx.
+
+**Gateway API:**
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+spec:
+  parentRefs: [{ name: gateway }]
+  hostnames: [api.example.com]
+  rules:
+    - backendRefs:
+        - { name: api-v1, port: 80, weight: 90 }
+        - { name: api-v2, port: 80, weight: 10 }
+```
+
+Один объект, native поле `weight`, портативно между controllers.
+
+### 2. L4 routing
+
+**Ingress:** не умеет TCP/UDP. Приходится использовать `Service type: LoadBalancer` (дорого) или костыли вроде `tcp-services-configmap` в ingress-nginx (vendor-specific).
+
+**Gateway API:**
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: tcp-gateway
+spec:
+  listeners:
+    - name: postgres
+      port: 5432
+      protocol: TCP
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata:
+  name: postgres
+spec:
+  parentRefs: [{ name: tcp-gateway, sectionName: postgres }]
+  rules:
+    - backendRefs: [{ name: postgres, port: 5432 }]
+```
+
+Один Gateway на множество TCP-сервисов, native поддержка.
+
+### 3. gRPC
+
+**Ingress:** для gRPC нужны annotations вида `nginx.ingress.kubernetes.io/backend-protocol: GRPC`, и матчинг только по path.
+
+**Gateway API:** `GRPCRoute` с матчингом по proto service/method:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: orders
+spec:
+  parentRefs: [{ name: gateway }]
+  rules:
+    - matches:
+        - method:
+            service: order.OrderService
+            method: ListOrders
+      backendRefs:
+        - { name: orders-grpc, port: 50051 }
+```
+
+### 4. Cross-namespace TLS
+
+**Ingress:** TLS Secret должен быть в том же namespace что Ingress. Это вынуждает либо дублировать Secret в каждом namespace, либо ставить Ingress в shared namespace.
+
+**Gateway API:** через ReferenceGrant платформенная команда держит cert в `platform` namespace, app teams ссылаются:
+
+```yaml
+spec:
+  listeners:
+    - name: https
+      tls:
+        certificateRefs:
+          - name: wildcard-tls
+            namespace: platform   # cross-NS!
+```
+
+---
+
+## Где Gateway API НЕ лучше (или хуже)
+
+### 1. Installation overhead
+
+Gateway API — это **CRDs**, которые надо ставить отдельно. Ingress — встроен. Для маленьких кластеров overhead не оправдан.
+
+### 2. Ecosystem maturity
+
+cert-manager поддерживает Gateway API, но его annotation-based интеграция с Ingress отшлифована за годы. Многие helm charts (например, Bitnami) генерируют Ingress объекты, не Gateway API.
+
+### 3. Learning curve
+
+Три объекта вместо одного, ReferenceGrant, allowedRoutes — больше понятий. Для приложения с одним Ingress это overkill.
+
+### 4. Tooling
+
+`kubectl ingress` для создания imperative ingress на экзамене — быстрый шорткат. Аналогичной короткой команды для HTTPRoute пока нет.
+
+---
+
+## Migration paths
+
+Если у вас Ingress в production и есть желание мигрировать на Gateway API — несколько паттернов.
+
+### Pattern 1: Параллельная работа (recommended)
+
+Оставить старые Ingress как есть. Новые приложения писать на Gateway API. Со временем — постепенно мигрировать старые когда туда всё равно вносятся изменения.
+
+```bash
+# Параллельно работают:
+kubectl get ingress -A         # legacy
+kubectl get httproute -A       # new
+```
+
+Большинство controllers (ingress-nginx, Istio, Cilium) поддерживают оба одновременно. Routing-правила не конфликтуют — у них разные API objects.
+
+<Callout type="tip">
+Это самый практичный и низкорискованный путь. Не нужно "большого migration project", не нужно учить всю команду сразу. Гибкость переходит со временем естественным образом.
+</Callout>
+
+### Pattern 2: Auto-translation tools
+
+Есть инструменты, которые автоматически конвертируют Ingress → HTTPRoute:
+
+- **ingress2gateway** — open-source CLI (kubernetes-sigs/ingress2gateway). Читает Ingress объекты, генерирует Gateway + HTTPRoute YAML.
+
+```bash
+ingress2gateway print --namespace=default
+# Выведет HTTPRoute + Gateway YAML
+```
+
+Покрывает базовые случаи. Annotations не транслируются (т.к. они vendor-specific) — это придётся переписать вручную в filters.
+
+### Pattern 3: Strangler fig pattern
+
+Поднять Gateway API параллельно с Ingress. Постепенно перенаправлять trafic с Ingress на Gateway API через DNS или header-routing. Когда весь трафик ушёл — удалить Ingress.
+
+```text
+1. Старт: 100% trafic → Ingress → backend
+2. Добавляем HTTPRoute → backend (тот же)
+3. DNS делим: api.example.com → Ingress LB (NS1), api-new.example.com → Gateway LB (NS2)
+4. Постепенно meadow.example.com → Gateway
+5. Финал: удаляем Ingress
+```
+
+---
+
+## Controllers, поддерживающие оба
+
+| Controller | Ingress | Gateway API | Заметки |
+| --- | --- | --- | --- |
+| **ingress-nginx** | Полная | С v1.10 (GA с v1.13) | Параллельная работа |
+| **Traefik** | Полная | С v2.10 | Native поддержка |
+| **Istio** | Через annotations | Полная с v1.16 | Recommend Gateway API |
+| **Cilium** | С Cilium 1.13 | С 1.13, GA с 1.15 | Часть Cilium service mesh |
+| **Envoy Gateway** | Нет | Полная | Gateway API focus |
+| **NGINX Gateway Fabric** | Нет | Полная | Replacement для nginx-ingress |
+| **HAProxy Ingress** | Полная | Beta | Параллельная работа |
+| **Kong** | Полная | С 3.0 | Параллельная работа |
+| **AWS LB Controller** | Полная | С 2.7 | Параллельная работа |
+| **GKE Gateway** | Через GCE Ingress | Native | Recommended on GKE |
+
+<DiagramContainer title="Параллельная работа Ingress и Gateway API" color="emerald">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="ingress-nginx controller v1.13+" tooltip="Один controller watch-ит И Ingress, И Gateway / HTTPRoute. Перегенерирует свой nginx config из обоих источников. Два объектных API, одна underlying инфраструктура (тот же nginx Pod, тот же LoadBalancer).">
+        watches both APIs
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="reads" />
+    <FlowRow>
+      <DataBox label="Ingress objects (legacy)" tooltip="Старые Ingress объекты остаются работать. Annotations nginx-specific учитываются. Не нужно мигрировать, чтобы получить функциональность.">
+        kind: Ingress
+      </DataBox>
+      <DataBox label="Gateway / HTTPRoute (new)" tooltip="Новые приложения создают HTTPRoute, attach к Gateway. Используют native фичи: weight, filters, cross-NS. Тот же controller их обрабатывает.">
+        kind: HTTPRoute
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="single nginx config" />
+    <FlowRow>
+      <DataBox label="nginx Pods" tooltip="Один и тот же nginx обслуживает routing-правила из обоих API. Конфликтов нет — host + path должны быть unique через оба API, иначе controller выберет один по приоритету.">
+        unified nginx.conf
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## CKAD-перспектива
+
+На экзамене встретится **Ingress чаще, чем Gateway API**. Curriculum v1.33 явно упоминает Gateway API, но в задачах исторически Ingress доминирует. Стратегия:
+
+- **Глубоко знать Ingress**: `kubectl create ingress` шорткат, host/path/pathType, TLS Secret тип `kubernetes.io/tls`, ingressClassName, longest-match алгоритм.
+- **Концептуально знать Gateway API**: три объекта, parentRefs, простой HTTPRoute. Уметь прочитать YAML.
+
+Типовые задачи:
+
+```bash
+# Ingress (вероятный вопрос)
+kubectl create ingress web --class=nginx \
+  --rule='app.example.com/api*=api:80' \
+  --rule='app.example.com/web*=web:80'
+
+# Gateway API (менее вероятный, но возможный)
+# Создать HTTPRoute, attach к существующему Gateway
+cat <<EOF | kubectl apply -f -
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+spec:
+  parentRefs: [{ name: gateway, namespace: infra }]
+  hostnames: [api.example.com]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /v1 } }]
+      backendRefs: [{ name: api-v1, port: 80 }]
+EOF
+```
+
+<Callout type="warning">
+На CKAD time pressure огромный. **Не путайте APIVersion**. Ingress = `networking.k8s.io/v1`. Gateway API = `gateway.networking.k8s.io/v1`. Это разные группы, разные kinds. Перепутали — kubectl ругается на validation.
+</Callout>
+
+---
+
+## Future: куда движется ecosystem
+
+На 2026:
+
+1. **Gateway API растёт быстрее Ingress** в новых проектах и Cloud-managed offering
+2. **Service mesh** (Istio, Linkerd, Cilium) использует Gateway API как стандартный entry point — постепенно service mesh и Gateway API сливаются
+3. **Multi-cluster routing** — Gateway API планирует extension для cross-cluster routing (alpha)
+4. **GAMMA initiative** — service-to-service traffic (раньше делалось через mesh-specific objects) тоже идёт через Gateway API
+5. **Ingress** остаётся stable, но новые фичи там не добавляются. Это maintenance mode.
+
+То есть **в долгосрочной перспективе Gateway API заменит Ingress**, но это процесс на 5-10 лет, не на год.
+
+---
+
+## Принятие решения: чек-лист
+
+> Какой API использовать для нового проекта?
+
+```text
+1. Нужен L4 (TCP/UDP) routing?
+   - Да → Gateway API
+   - Нет → шаг 2
+
+2. Нужен native gRPC routing?
+   - Да → Gateway API
+   - Нет → шаг 3
+
+3. Несколько teams делят routing инфраструктуру?
+   - Да → Gateway API (role separation)
+   - Нет → шаг 4
+
+4. Cross-namespace TLS или backend Service?
+   - Да → Gateway API
+   - Нет → шаг 5
+
+5. Команда уже знает Ingress, нет времени учить новое?
+   - Да → Ingress
+   - Нет → шаг 6
+
+6. Хочется минимизировать vendor lock-in?
+   - Да → Gateway API
+   - Нет → Ingress (тоже ОК для простых случаев)
+```
+
+Для 90% простых веб-приложений — Ingress нормально работает. Gateway API нужен когда упираетесь в его ограничения.
+
+---
+
+## Summary
+
+**Ingress:**
+- Простой, стабильный, везде работает
+- Хорошо для HTTP/HTTPS workloads с базовыми annotations
+- Идеален для CKAD-экзамена и большинства production setup
+
+**Gateway API:**
+- Современный, выразительный, портативный
+- Решает реальные проблемы: L4, gRPC, role separation, cross-NS
+- Будущее routing API в Kubernetes
+- Стоит изучить, чтобы быть готовым на горизонте 2-5 лет
+
+**Практика:**
+- В production: оба могут жить параллельно
+- В новых проектах: рассмотрите Gateway API, особенно если нужны его фичи
+- В legacy: оставляйте Ingress, мигрируйте постепенно при необходимости
+
+---
+
+<KnowledgeCheck
+  question="Команда говорит вам: 'У нас production кластер с 50 Ingress объектами на ingress-nginx, всё работает. Стоит ли мигрировать на Gateway API?' Что ответите и какой план предложите?"
+  answer="Ответ: 'Сразу мигрировать всё — нет.' Аргументы: (1) Ingress не deprecated, не сломается; (2) большой migration project — это риск даунтайма и баг-эффектов; (3) annotations не транслируются автоматически, придётся переписывать каждый Ingress; (4) ingress-nginx с v1.13 поддерживает оба API параллельно — нет необходимости 'big bang'. План: **пошаговая миграция**. Шаг 1 — поставить CRDs Gateway API, поднять один Gateway-объект параллельно с существующими Ingress. Шаг 2 — новые приложения пишем на HTTPRoute, не на Ingress. Шаг 3 — когда старый Ingress всё равно требует изменения (новый rule, обновление TLS), мигрируем именно его на HTTPRoute. Шаг 4 — через 1-2 года 80% routing уже на Gateway API, оставшиеся 20% мигрируем целенаправленно либо оставляем как legacy. Когда мигрировать активнее: если упираетесь в проблемы Ingress (нужен L4, gRPC, cross-NS, weighted routing без annotations), тогда есть business case для миграции конкретных приложений. Без таких pain points — оптимизируйте по принципу 'не чини то, что не сломано'."
+/>

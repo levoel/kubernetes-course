@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "16-deployment-strategies/04-blue-green-canary",
+  "moduleId": "16-deployment-strategies",
+  "_meta": {
+    "idPrefix": "k8s-m16-04",
+    "description": "Use IDs: k8s-m16-04-q1, k8s-m16-04-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m16-04-q1",
+      "type": "multiple-choice",
+      "question": "Blue-green: главный Service web имеет selector {app: web, version: blue}. Deployments web-blue (version: blue) и web-green (version: green) запущены. Что произойдёт после kubectl patch svc web -p '{\"spec\":{\"selector\":{\"version\":\"green\"}}}' БЕЗ указания app=web?",
+      "options": [
+        { "id": "a", "text": "Selector becomes только {version: green} — старая часть app=web уходит (это replace, не merge). EndpointSlice controller выберет все Pods с label version=green ИЗ ВСЕХ Deployments в namespace, не только web-green. Если есть другие apps с version=green, их Pods тоже попадут в endpoints. Service может балансировать на неправильные Pods" },
+        { "id": "b", "text": "Patch добавит version=green к существующему selector, остальное сохранится" },
+        { "id": "c", "text": "Команда выдаст error: selector не может быть изменён" },
+        { "id": "d", "text": "Patch сработает корректно, app=web подразумевается по умолчанию" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Strategic merge patch для map-полей по умолчанию REPLACE-ит весь map. Хотя в большинстве случаев работает merge, для selector у Service это replace. После patch selector становится {version: green} (app=web исчезает). EndpointSlice controller получает обновлённый selector → выбирает Pods из ВСЕХ Deployments в namespace, где label version=green. Если есть другие apps с version=green (например, другой сервис тоже использует blue-green pattern), их Pods попадут в endpoints web Service. Правильный patch: '{\"spec\":{\"selector\":{\"app\":\"web\",\"version\":\"green\"}}}' — оба label. На CKAD это типовая ловушка с partial selectors.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-04-q2",
+      "type": "multiple-choice",
+      "question": "Canary: 9 stable Pods + 1 canary Pod за одним Service. Production трафик 1000 req/s. Сколько примерно req/s получает canary и почему НЕ exactly 100?",
+      "options": [
+        { "id": "a", "text": "Exactly 100 req/s — kube-proxy precise round-robin" },
+        { "id": "b", "text": "Примерно 100 req/s в среднем, фактически 80-120 в любую секунду — kube-proxy в iptables mode выбирает endpoint random per-request, статистическое распределение с дисперсией. IPVS mode round-robin даст более равномерное, но всё ещё на Pod-уровне. SessionAffinity ClientIP может сделать распределение неравномерным" },
+        { "id": "c", "text": "Только 10 req/s — canary получает в 10 раз меньше" },
+        { "id": "d", "text": "1000 req/s — все запросы идут на каждый endpoint" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kube-proxy не делает precise traffic splitting. iptables mode: для каждого запроса делает random selection через -m statistic --mode random --probability. На 1000 запросов в среднем 100 попадают на canary, но это random walk с дисперсией ~10 req/s. IPVS mode: round-robin даёт более равномерное распределение, но на Pod-уровне (не на request-level fractions). SessionAffinity=ClientIP даёт хуже: если 10 клиентов делают 100 req/s каждый, один может быть stuck на canary и canary получит 100 req/s от одного клиента. Для exact 10% — нужен Service Mesh (Istio VirtualService с weight), который реализует precise weighted routing на уровне Envoy sidecar.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-04-q3",
+      "type": "true-false",
+      "question": "Blue-green deployment даёт мгновенный rollback через `kubectl patch svc` — это его главное преимущество над RollingUpdate.",
+      "correctAnswer": true,
+      "explanation": "Главное преимущество blue-green именно instant rollback. После switch — blue Pods остаются работающими (replicas сохранены, нет endpoints). Если что-то пошло не так — один kubectl patch svc обратно на selector blue, и трафик через секунду снова на blue. Никакого нового rolling update, никакого image pull, никакого ожидания readiness. RollingUpdate rollback (через kubectl rollout undo) — это новый rolling update от current к старой версии: создание новых Pods, image pull, readiness wait. Может занять минуты. Цена instant rollback в blue-green — 2× ресурсов в течение времени сосуществования blue и green. На production это типовой выбор для high-risk releases.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-04-q4",
+      "type": "multiple-choice",
+      "question": "Argo Rollouts vs native K8s canary через replicas ratio — что Argo Rollouts добавляет принципиально нового?",
+      "options": [
+        { "id": "a", "text": "Replaces Deployment на CRD kind: Rollout с декларативным описанием canary шагов (setWeight, pause, analysis). Автоматический progressive shift с pauses, integration с Prometheus / Datadog для analysis metrics. Automatic rollback при failed analysis. Combined с Service Mesh — precise weighted routing" },
+        { "id": "b", "text": "Просто UI поверх kubectl scale" },
+        { "id": "c", "text": "Заменяет kube-proxy на свой router" },
+        { "id": "d", "text": "Управляет Helm releases" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Argo Rollouts — это CRD-based progressive delivery controller. Принципиальные отличия от native канарей через replicas: (1) Декларативная спецификация шагов: setWeight 10 → pause 5m → setWeight 25 → analysis → setWeight 50 → ... → setWeight 100. (2) Automated progression — controller сам идёт по шагам с заданными pauses. (3) Analysis: integration с Prometheus / Datadog / NewRelic — controller проверяет metrics в каждом шаге (например, success rate > 99%). (4) Automatic rollback: если analysis fail — controller сам делает abortRollout, возвращает к stable. (5) Integration с Service Mesh (Istio, AppMesh, Linkerd) — для precise traffic splitting через VirtualService weight. Native K8s canary через replicas — это manual, статистический, без automated checks.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-04-q5",
+      "type": "multiple-choice",
+      "question": "Blue-green с shared database. v1 (blue) в production, v2 (green) поднят, готов к switch. v2 требует новый column в DB (старый код его не использует). Можно ли безопасно switch?",
+      "options": [
+        { "id": "a", "text": "Нет, всегда опасно — две версии не должны trogать DB" },
+        { "id": "b", "text": "Да, если миграция backward-compatible (добавление nullable column не ломает старый код). Старый код v1 продолжает работать, не зная про новый column. Новый код v2 после switch использует его. Switch безопасен. Опасно — non-backward-compat migrations (renamed/dropped column): тогда blue (старый код) сломается ещё ДО switch, потому что миграция уже применена" },
+        { "id": "c", "text": "Только если использовать Istio VirtualService для shadow traffic" },
+        { "id": "d", "text": "Только при downtime mode (Recreate)" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Switch безопасен если migration backward-compatible. Добавление nullable column / новой таблицы / расширение типа — не ломают старый код. Старый код v1 продолжает работать (не использует новый column), новый код v2 после switch использует его. Switch — один patch svc. Опасно с non-backward-compat (rename column, drop column, change type): миграция ВСЕГДА применяется ДО switch (общая DB), и blue (старый код) перестаёт работать в момент миграции, ещё до switch. Решение — двухфазный deploy: (1) v1.5 работает с обоими именами column. (2) Migrate data. (3) v2 использует только новое имя. (4) Drop old column. Или Recreate с pre-upgrade migration job — atomicity, downtime, но без рассогласования.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

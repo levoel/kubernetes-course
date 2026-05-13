@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "16-deployment-strategies/03-recreate-strategy",
+  "moduleId": "16-deployment-strategies",
+  "_meta": {
+    "idPrefix": "k8s-m16-03",
+    "description": "Use IDs: k8s-m16-03-q1, k8s-m16-03-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m16-03-q1",
+      "type": "multiple-choice",
+      "question": "Deployment с RWO PVC, replicas=1, strategy=RollingUpdate, maxSurge=1, maxUnavailable=0. Меняем image. Scheduler разместил новый Pod на ДРУГОЙ ноде. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Rollout проходит как обычно, PVC автоматически перепривязывается" },
+        { "id": "b", "text": "Deadlock: новый Pod в Pending с FailedAttachVolume / Multi-Attach error — RWO PVC уже attached к ноде старого Pod-а, нельзя смонтировать на второй ноде. maxUnavailable=0 не позволяет убить старый. Rollout висит до progressDeadlineSeconds. Решение — Recreate strategy или nodeAffinity к одной ноде" },
+        { "id": "c", "text": "Старый Pod убивается принудительно, новый монтирует PVC" },
+        { "id": "d", "text": "Создаётся два независимых PV для каждого Pod" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "RWO (ReadWriteOnce) PVC может быть смонтирован на ТОЛЬКО ОДНОЙ ноде одновременно. С maxSurge=1 controller хочет создать новый Pod ДО убийства старого. Если новый Pod schedulится на ту же ноду — работает. Если на другую ноду (типично из-за taint/affinity) — Multi-Attach error. maxUnavailable=0 запрещает убить старый Pod. Controller заблокирован. Решения: (1) strategy.type=Recreate — старый Pod убит → PVC detach → новый Pod монтирует на любой ноде. (2) NodeAffinity к одной ноде — но это привязка к node, плохо для resilience. (3) Использовать RWX PVC (если backend поддерживает) — оба Pods могут монтировать. Для PostgreSQL/MySQL Deployment с RWO — единственный sane вариант Recreate.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-03-q2",
+      "type": "multiple-choice",
+      "question": "Чем Deployment с strategy=Recreate отличается от StatefulSet с updateStrategy=RollingUpdate?",
+      "options": [
+        { "id": "a", "text": "Это одно и то же, разные имена в разных API" },
+        { "id": "b", "text": "Identity: Deployment Recreate — Pod-ы меняют имена (новый pod-template-hash). StatefulSet — сохраняют имена (web-0, web-1, web-2). Order: Deployment Recreate — все Pods убиваются параллельно (downtime). StatefulSet — один Pod за раз от высшего ordinal к низшему (нет downtime если replicas>1). Use case: Recreate — stateless с atomicity. StatefulSet — stateful с identity (databases, brokers)" },
+        { "id": "c", "text": "Deployment Recreate быстрее по replicas, StatefulSet — медленнее" },
+        { "id": "d", "text": "StatefulSet не поддерживает rolling update вообще" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Два разных объекта Kubernetes с разными свойствами. Deployment + Recreate: spec.strategy.type=Recreate. Pod identity не сохраняется (новые имена). Все Pods убиваются параллельно, потом все создаются параллельно. Между этим — downtime. Use case: stateless apps с atomicity requirements (RWO PVC, single-writer, schema migration). StatefulSet + RollingUpdate (default): spec.updateStrategy.type=RollingUpdate. Pod-ы web-0, web-1, web-2 сохраняют имена при update. Controller обновляет от высшего ordinal к низшему (web-2 → web-1 → web-0). Каждый Pod ждёт Ready перед переходом к следующему. Use case: stateful apps (databases, Kafka brokers) где identity matters. На CKAD ловушка: 'atomically update' → Recreate (Deployment), 'stateful application identity matters' → StatefulSet. Это разные объекты.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-03-q3",
+      "type": "true-false",
+      "question": "При strategy.type=Recreate параметры spec.strategy.rollingUpdate.maxSurge и maxUnavailable применяются.",
+      "correctAnswer": false,
+      "explanation": "Параметры rollingUpdate секции применяются ТОЛЬКО когда strategy.type=RollingUpdate. При type=Recreate секция rollingUpdate игнорируется. API-сервер обычно принимает YAML с rollingUpdate подсекцией даже при type=Recreate (для удобства миграций), но controller её не использует. Чистая практика: при switch на Recreate явно удалить rollingUpdate из YAML через kubectl patch с $retainKeys или kubectl edit. Recreate-логика controller-а: scale old RS to 0 → ждать Available=0 → scale new RS to desired. Никаких 'surge' и 'unavailable' порогов нет.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-03-q4",
+      "type": "multiple-choice",
+      "question": "Use case для Recreate strategy: что НЕ является типичным сценарием?",
+      "options": [
+        { "id": "a", "text": "Deployment с PostgreSQL + RWO PVC, replicas=1" },
+        { "id": "b", "text": "Schema migration с переименованием column — старая и новая версии не могут сосуществовать" },
+        { "id": "c", "text": "Legacy app с file lock — две инстанса одновременно ломают консистентность" },
+        { "id": "d", "text": "Stateless nginx replicas=10, нужно обновить image без downtime в production" }
+      ],
+      "correctAnswer": "d",
+      "explanation": "(d) — это ТИПИЧНЫЙ случай для RollingUpdate, не Recreate. Stateless app, нет требования atomicity, нет shared resource — RollingUpdate с разумными maxSurge/maxUnavailable + readinessProbe = no downtime. (a), (b), (c) — все случаи где две версии одновременно ломают: RWO PVC (Multi-Attach), несовместимая schema, эксклюзивный file lock. Use Recreate когда: (1) Технически невозможно (RWO + 1 replica). (2) Логически невозможно (single-writer, leader без gating). (3) Schema migration без backward-compat. Recreate соглашается на downtime в обмен на atomicity.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-03-q5",
+      "type": "multiple-choice",
+      "question": "kubectl patch deploy/web -p '{\"spec\":{\"strategy\":{\"type\":\"Recreate\"}}}' — что не учтено в этой команде что часто становится проблемой?",
+      "options": [
+        { "id": "a", "text": "Patch неполный — нужно явно указать namespace" },
+        { "id": "b", "text": "После patch в YAML остаётся прежний блок rollingUpdate с maxSurge/maxUnavailable — он игнорируется при type=Recreate, но засоряет YAML. Чистый patch: '{\"spec\":{\"strategy\":{\"$retainKeys\":[\"type\"],\"type\":\"Recreate\"}}}' — $retainKeys удаляет остальные поля strategy" },
+        { "id": "c", "text": "Нужно сначала остановить Deployment через scale=0" },
+        { "id": "d", "text": "Командой нельзя менять strategy на live Deployment — нужно delete + create" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Strategic merge patch по умолчанию делает merge, не replace. После kubectl patch со spec.strategy.type=Recreate, поле rollingUpdate (если было) остаётся: {type: Recreate, rollingUpdate: {maxSurge: 25%, maxUnavailable: 25%}}. Controller использует type=Recreate и игнорирует rollingUpdate, но YAML грязный. На code review это выглядит как ошибка. Чистый patch: $retainKeys говорит strategic merge оставить ТОЛЬКО указанные ключи в этом подобъекте, удалив все остальные. После: strategy: {type: Recreate} — чисто. Альтернатива: kubectl edit и руками удалить rollingUpdate секцию.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

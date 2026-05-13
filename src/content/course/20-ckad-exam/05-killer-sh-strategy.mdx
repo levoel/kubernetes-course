@@ -1,0 +1,234 @@
+---
+title: "killer.sh strategy: как использовать 2 симуляции"
+description: "Стратегия двух попыток killer.sh, альтернативные ресурсы (killercoda, CKAD-exercises), финальные рекомендации перед экзаменом."
+order: 5
+difficulty: "intermediate"
+estimatedTime: 20
+topics: ["CKAD", "killer.sh", "practice", "simulator", "preparation"]
+---
+
+# killer.sh strategy: как использовать 2 симуляции
+
+killer.sh — официальный практический симулятор CKAD, включённый в стоимость экзамена (2 попытки). Это **обязательный** инструмент. Если вы не использовали killer.sh перед сдачей — вы тратите $445 на impulse.
+
+В этом уроке — конкретная стратегия использования двух попыток для максимизации результата на реальном экзамене.
+
+---
+
+## Что такое killer.sh
+
+killer.sh (теперь часть Killer Shell, killer-shell.com) — это симулятор экзамена от создателей курсов CKA/CKAD/CKS на KodeKloud и LinuxAcademy. После регистрации на экзамен через LF Training вы получаете 2 free attempts на симуляторе.
+
+**Ключевые характеристики**:
+
+- **Сложность намеренно выше реального экзамена**. Создатели сами признают: "if you score 50+ on killer.sh, you'll pass real CKAD with comfortable margin".
+- **36-часовая сессия**. С момента старта попытки у вас 36 часов доступа к симулятору. Можно вернуться сколько угодно раз.
+- **2 попытки = 2 отдельные сессии**. Каждая — независимый набор вопросов, новые задачи.
+- **Detailed solutions**. После завершения каждой попытки доступны полные explanation для каждой задачи.
+
+<Callout type="warning">
+killer.sh **сложнее реального экзамена** — не паникуйте если набираете 40-50 баллов в первой попытке. Это нормально. Цель — учиться, не пройти симулятор.
+</Callout>
+
+---
+
+## Стратегия двух попыток
+
+### Попытка 1: первый раз — за 1-2 недели до экзамена
+
+**Цель**: симулировать реальный exam stress, обнаружить слабые места.
+
+**Подход**:
+
+1. **Назначьте 2-часовой блок** — без прерываний, телефон выключен. Создайте exam-like environment.
+2. **Решайте под таймер**. Симулятор даёт 2 часа. Не открывайте solutions до истечения времени.
+3. **Используйте только разрешённые ресурсы** — kubernetes.io/docs, helm.sh/docs, github.com/kubernetes. Не открывайте Stack Overflow.
+4. **После 2 часов — submit**. Получите свой score (обычно 30-60 баллов для подготовленных кандидатов).
+5. **Review каждой задачи**. killer.sh даёт detailed solution. Изучите даже те задачи что решили — там часто более идиоматичный подход.
+
+**Между попытками — 1 неделя**. Используйте это время для:
+
+- Прохождения тем где провалились.
+- Практики на killercoda.com (бесплатные сценарии).
+- Повторения kubectl команд до автоматизма.
+
+---
+
+### Попытка 2: финальная репетиция — за 2-3 дня до экзамена
+
+**Цель**: максимизировать скорость, проверить readiness.
+
+**Подход**:
+
+1. **Снова под таймер 2 часа** — но в этот раз цель скорость, не accuracy.
+2. **Используйте все aliases и tricks** — alias k, $do, vim setup. Должно течь без задумывания.
+3. **Если score > 60 баллов** — вы готовы. Реальный экзамен будет легче.
+4. **Если score < 50** — переносите экзамен. Стоимость ребукинга меньше чем потеря попытки + retake stress.
+
+<Callout type="tip">
+Многие сдающие говорят: "первая попытка killer.sh была шоком, вторая — комфортной. На реальном экзамене всё показалось слишком легко". Это типичный progression — killer.sh **готовит вас к худшему**.
+</Callout>
+
+---
+
+## killer.sh vs kubernetes.io docs: как использовать
+
+killer.sh даёт **идиоматические solutions** — стандартный k8s способ решения задач. Эти patterns должны стать muscle memory:
+
+- Создание Pod через `kubectl run nginx --image=nginx --dry-run=client -o yaml`.
+- Создание Deployment через `kubectl create deploy`.
+- Создание RBAC через `kubectl create role` + `kubectl create rolebinding`.
+- `kubectl explain --recursive` для unknown fields.
+
+kubernetes.io/docs — концептуальный reference. Используется когда:
+
+- Нужен YAML template для редкого ресурса (Ingress с TLS, NetworkPolicy с egress).
+- Нужны примеры использования feature (PodAffinity, TopologySpreadConstraints).
+- Нужны concepts (что такое CSI driver, как работает Service mesh).
+
+---
+
+## Alternative practice resources
+
+Если 2 попытки killer.sh кажутся мало — есть бесплатные альтернативы:
+
+### killercoda.com (ex-katacoda)
+
+**Описание**: коллекция browser-based scenarios без regestrации. Запускается реальный кластер прямо в браузере.
+
+**Что есть**:
+
+- CKAD-tagged scenarios: десятки задач с проверкой.
+- CKA, CKS scenarios — параллельные сертификации.
+- "Killer Shell CKAD" playground — sandbox для практики команд.
+
+**URL**: killercoda.com/killer-shell-ckad
+
+**Когда использовать**: каждую неделю подготовки, 30-60 минут на тематические scenarios.
+
+### dgkanatsios/CKAD-exercises (GitHub)
+
+**Описание**: community-maintained repo с упражнениями по каждому домену CKAD.
+
+**Структура**:
+
+```
+CKAD-exercises/
+├── a.core_concepts.md
+├── b.configuration.md
+├── c.multi_container_pods.md
+├── d.observability.md
+├── e.pod_design.md
+├── f.services_networking.md
+└── g.state_persistence.md
+```
+
+Каждый файл — список задач с скрытыми ответами (collapsible sections). Идеально для quick warm-up: 20-30 минут утром, прогон домена.
+
+**URL**: github.com/dgkanatsios/CKAD-exercises
+
+### kubernetes.io/docs/tutorials
+
+**Описание**: официальные tutorial-style guides от CNCF.
+
+**Полезные tutorials**:
+
+- StatefulSet Basics
+- Cluster-level logging
+- Configure Pod with ConfigMap
+
+Это менее интенсивный путь — больше reading чем hands-on. Используйте для углубления концепций.
+
+---
+
+## Финальная подготовка: pre-exam checklist
+
+За 1-2 дня до экзамена пройдите checklist:
+
+### Tech setup
+
+- [ ] PSI Secure Browser установлен и протестирован
+- [ ] Webcam работает, microphone работает
+- [ ] Photo ID на руках, имя совпадает с registration
+- [ ] Стабильное интернет соединение (5+ Mbps)
+- [ ] Тихая комната, хорошее освещение
+- [ ] Прозрачный стакан воды (если планируете пить)
+- [ ] Стол очищен от всего лишнего
+
+### Knowledge readiness
+
+- [ ] alias k=kubectl + $do — могу настроить за 10 секунд
+- [ ] kubectl autocomplete для alias — настроил
+- [ ] vim/.vimrc с set paste — настроен
+- [ ] Все 9 типов resources через `kubectl create ... $do > file.yaml` — без подглядывания
+- [ ] kubectl explain --recursive — рефлекс
+- [ ] kubectl config use-context — первая команда любой задачи
+- [ ] kubectl config set-context --current --namespace — вторая команда
+
+### Mental readiness
+
+- [ ] Killer.sh score > 60 в последней попытке
+- [ ] Знаю проходной 66 — не паникую если зацикло
+- [ ] Per-task budget 7 минут — flag и skip если больше
+- [ ] Глубокое дыхание 4-4-4 — если panic
+- [ ] Помню: 1 free retake включена — нет смысла стресс
+
+---
+
+## Что сделать в день экзамена
+
+- **За 30 минут до старта** — закройте все приложения, проверьте webcam.
+- **За 15 минут до старта** — подключитесь к PSI Bridge.
+- **Proctor проверка** — будут просить показать комнату 360°, ID, верхнюю поверхность стола. Это 5-10 минут.
+- **Первые 60 секунд экзамена** — setup aliases, vimrc.
+- **2-5 минут** — беглое чтение всех задач.
+- **5-90 минут** — первый проход (easy first).
+- **90-115 минут** — второй проход (flagged + partial solutions).
+- **115-120 минут** — sanity check.
+- **Submit автоматический** в 120 минут.
+
+---
+
+## Confidence > Knowledge gaps
+
+Финальная философия:
+
+- **CKAD passing 66%**. Не нужно знать всё. Нужно знать 70-80% хорошо.
+- **Slow is smooth, smooth is fast**. Спокойный темп лучше панического печатания.
+- **Skip if stuck**. Никогда не позволяйте одной задаче забрать > 10 минут на первом проходе.
+- **Partial solutions count**. Половина задачи — половина баллов. Не оставляйте пусто.
+
+После прохождения всех 19 модулей этого курса + practice на killer.sh — вы знаете больше чем нужно для CKAD. Сертификат — формальность; вы уже умеете решать задачи.
+
+---
+
+## Killer-моменты подготовки
+
+- **2 попытки killer.sh** — обязательно использовать. Первая за 1-2 недели, вторая за 2-3 дня до экзамена.
+- **killer.sh намеренно сложнее** реального экзамена. 50+ баллов = готов.
+- **killercoda.com** — бесплатные browser scenarios, тематические.
+- **dgkanatsios/CKAD-exercises** — community repo для quick domain warm-ups.
+- **Pre-exam checklist** — tech, knowledge, mental.
+- **Confidence > perfection**. Достаточно 66%.
+
+---
+
+<KnowledgeCheck
+  question="Вы набрали 40 баллов на первой попытке killer.sh. Что это значит?"
+  answer="Это нормальный результат для подготовленного кандидата на первой попытке. killer.sh намеренно сложнее реального экзамена — официальная позиция создателей: 'if you score 50+ on killer.sh, you'll pass real CKAD'. План: review всех решений (особенно сложных), фокус на слабые домены (по killer.sh report). Через 1-2 недели вторая попытка с целью 60+. Не отчаивайтесь — 40 → 60 prog typical."
+/>
+
+<KnowledgeCheck
+  question="Чем killer.sh отличается от kubernetes.io/docs для подготовки?"
+  answer="killer.sh даёт идиоматические solutions с timed pressure — учит patterns решения. kubernetes.io/docs — концептуальный reference, объясняет 'почему'. Подход: killer.sh для muscle memory команд и time management; docs для понимания концепций и копирования template YAML для редких ресурсов. На экзамене вы не имеете доступа к killer.sh — но имеете docs. Поэтому docs знание навигации критично."
+/>
+
+<KnowledgeCheck
+  question="Помимо killer.sh, какие бесплатные ресурсы для практики CKAD?"
+  answer="(1) killercoda.com — browser-based scenarios с реальными кластерами, без регистрации. CKAD-tagged scenarios + playground. (2) github.com/dgkanatsios/CKAD-exercises — community repo с задачами по доменам и collapsible решениями. (3) kubernetes.io/docs/tutorials — официальные tutorial guides. Стратегия: killer.sh для exam pressure, killercoda для daily practice, CKAD-exercises для quick warm-ups по доменам."
+/>
+
+<KnowledgeCheck
+  question="Какая ключевая mental подготовка перед экзаменом помогает с panic management?"
+  answer="(1) Помнить математику: проходной 66, можно пропустить 4-5 задач. (2) Помнить про 1 free retake — если провалю, не катастрофа. (3) Глубокое дыхание 4-4-4: вдох 4 сек, задержка 4, выдох 4. Активирует parasympathetic. (4) Skip правило: задача > 10 мин = flag и forward. Не сидеть в ступоре. (5) Confidence > perfection. После 19 модулей + killer.sh — вы уже больше чем достаточно подготовлены."
+/>

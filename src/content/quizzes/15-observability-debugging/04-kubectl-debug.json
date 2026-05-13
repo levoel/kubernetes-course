@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "15-observability-debugging/04-kubectl-debug",
+  "moduleId": "15-observability-debugging",
+  "_meta": {
+    "idPrefix": "k8s-m15-04",
+    "description": "Use IDs: k8s-m15-04-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m15-04-q1",
+      "type": "multiple-choice",
+      "question": "kubectl debug -it my-pod --image=busybox --target=app — что именно делает флаг --target=app?",
+      "options": [
+        { "id": "a", "text": "Указывает, какой контейнер заменить новым image" },
+        { "id": "b", "text": "Подсаживает ephemeral container в SHARED PID namespace с контейнером app — можно ps aux видеть процессы app, читать /proc/<pid>/environ, делать gdb attach. Без --target ephemeral в своём pid-ns" },
+        { "id": "c", "text": "Удаляет контейнер app перед запуском debugger" },
+        { "id": "d", "text": "Создаёт alias на app для debug session" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "--target=<container> при kubectl debug на pod: эквивалентно EphemeralContainer.targetContainerName=app. Это указывает kubelet'у запустить ephemeral container в SHARED PID namespace с targetContainer (как при shareProcessNamespace=true на Pod level, но только для этой пары). Из ephemeral: ps aux показывает процессы app, можно cat /proc/<pid>/environ /cwd /root для inspection, gdb attach (нужен CAP_SYS_PTRACE). Network namespace всегда shared между всеми containers Pod-а. Mount-ns у каждого свой, но через /proc/<pid>/root можно видеть FS таргета. Без --target — ephemeral в своём pid-ns, видит только себя.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-04-q2",
+      "type": "true-false",
+      "question": "После завершения debug-сессии можно удалить добавленный ephemeral container из Pod-а через kubectl patch.",
+      "correctAnswer": false,
+      "explanation": "Ephemeral container НЕЛЬЗЯ удалить из Pod spec. Запись в spec.ephemeralContainers остаётся навсегда после добавления. Subresource /ephemeralcontainers поддерживает только PATCH/UPDATE для ДОБАВЛЕНИЯ, не для удаления. Это design decision: ephemeral служит как аудит-trail — нельзя 'замести следы' после debug-сессии. Сам процесс внутри ephemeral container завершается, контейнер останавливается, но запись висит в spec. Единственный способ убрать — kubectl delete pod (если Pod managed Deployment-ом, replica будет пересоздана без ephemeral records).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-04-q3",
+      "type": "multiple-choice",
+      "question": "Какой image де-факто стандарт для network debug в Kubernetes через kubectl debug?",
+      "options": [
+        { "id": "a", "text": "ubuntu:latest, нужно установить tools" },
+        { "id": "b", "text": "alpine:3.18, есть apk add" },
+        { "id": "c", "text": "nicolaka/netshoot — образ специально для network debug: tcpdump, dig, nslookup, curl, wget, mtr, traceroute, iperf3, nmap, nc, socat, ngrep, iproute2, iptables, nftables — всё что нужно" },
+        { "id": "d", "text": "kubernetes/debug, официальный от проекта K8s" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "nicolaka/netshoot — это де-факто стандарт. Образ собран специально для network troubleshooting в Kubernetes: содержит ВСЕ нужные tools без необходимости установки. tcpdump для packet capture, dig/nslookup для DNS, curl/wget для HTTP probes, mtr/traceroute для route analysis, iperf3 для bandwidth, nmap для port scan, nc/socat для TCP/UDP, ngrep для protocol-level inspection, iproute2/iptables/nftables для routing inspection. На CKA/CKAD типовая команда: kubectl debug -it my-pod --image=nicolaka/netshoot --target=<container>. Документация и cheatsheets часто упоминают этот образ.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-04-q4",
+      "type": "multiple-choice",
+      "question": "kubectl debug node/worker-1 -it --image=alpine — что именно создаётся под капотом?",
+      "options": [
+        { "id": "a", "text": "Ephemeral container в kube-system namespace" },
+        { "id": "b", "text": "Обычный Pod (НЕ ephemeral!) на этой ноде через nodeName=worker-1, с hostNetwork=true, hostPID=true, hostIPC=true, privileged=true, volumeMount /host → / ноды. Это де-факто SSH через apiserver — chroot /host даёт полный root shell на ноде" },
+        { "id": "c", "text": "DaemonSet, чтобы debug Pod был на всех нодах" },
+        { "id": "d", "text": "Direct SSH соединение через kubectl, минуя кластер" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl debug node/<name> создаёт обычный Pod (видим в kubectl get pods -n default или указанном namespace), который: spec.nodeName=worker-1 (pin на эту ноду), hostNetwork=true (общий с нодой network stack — можно tcpdump на её eth0), hostPID=true (видны все процессы ноды: kubelet, containerd, systemd), hostIPC=true, securityContext.privileged=true, runAsUser=0. Volume hostPath: / монтируется в /host. Internal: chroot /host даёт root shell на самой ноде, можно journalctl, читать /var/lib/kubelet, проверить iptables -L, делать systemctl status kubelet. Это эквивалент SSH через apiserver и RBAC verb=create на pods даёт это.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-04-q5",
+      "type": "multiple-choice",
+      "question": "kubectl debug my-pod --copy-to=my-pod-debug --container=app --image=my-app:debug — что произойдёт с оригинальным my-pod?",
+      "options": [
+        { "id": "a", "text": "Будет перезапущен с новым image" },
+        { "id": "b", "text": "НЕ трогается. Создаётся НОВЫЙ Pod my-pod-debug с тем же spec как у my-pod, но container 'app' использует образ my-app:debug. Оригинал продолжает работать и обслуживать трафик, копия — для debug. Volumes, env, secrets, serviceAccount — копируются (включая PVC mounts)" },
+        { "id": "c", "text": "Удаляется, мы получаем только my-pod-debug" },
+        { "id": "d", "text": "Pause-ится до окончания debug" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "--copy-to не трогает оригинал. Создаётся клон Pod-а my-pod-debug с идентичным spec, но container 'app' получает image my-app:debug (можно использовать тот же app но с debug binaries, например с GDB и shell). PVC volume mounts копируются — но Pod c PVC с RWO accessMode может не запуститься, если оригинал ещё держит volume. ConfigMaps/Secrets/ServiceAccount — общие references, не копии. labels тоже копируются, что может привести к новому Pod в Endpoints исходного Service: лучше указать --copy-to с lables изменением или использовать --share-processes для in-place debug. После debug — kubectl delete pod my-pod-debug.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

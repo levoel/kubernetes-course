@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "10-network-policies/02-ingress-egress-rules",
+  "moduleId": "10-network-policies",
+  "_meta": {
+    "idPrefix": "k8s-m10-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m10-02-q1",
+      "type": "multiple-choice",
+      "question": "В ingress.from записано:\nfrom:\n- namespaceSelector:\n    matchLabels: {team: backend}\n- podSelector:\n    matchLabels: {app: web}\nКакие Pods matchятся?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только Pods app=web в namespace с team=backend (AND)."
+        },
+        {
+          "id": "b",
+          "text": "Pods во всех namespaces с team=backend ИЛИ Pods app=web в текущем namespace (OR между двумя peers)."
+        },
+        {
+          "id": "c",
+          "text": "Pods app=web во всех namespaces."
+        },
+        {
+          "id": "d",
+          "text": "Никакие — peers конфликтуют."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Два элемента списка peers (через дефис) — это OR. Первый peer (namespaceSelector один) matches все Pods в namespaces с team=backend. Второй peer (podSelector один) matches Pods app=web в namespace policy. Результат — union этих множеств.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-02-q2",
+      "type": "multiple-choice",
+      "question": "Как написать peer, который matches только Pods app=web в namespace frontend (строгий AND)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "from: [namespaceSelector: {kubernetes.io/metadata.name: frontend}, podSelector: {app: web}] — два peers в списке."
+        },
+        {
+          "id": "b",
+          "text": "Один peer с обоими полями:\nfrom:\n- namespaceSelector:\n    matchLabels: {kubernetes.io/metadata.name: frontend}\n  podSelector:\n    matchLabels: {app: web}"
+        },
+        {
+          "id": "c",
+          "text": "podSelector: {app: web, namespace: frontend} — namespace часть selector."
+        },
+        {
+          "id": "d",
+          "text": "Один peer с полем crossNamespaceSelector."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Чтобы получить AND, namespaceSelector и podSelector должны быть полями ОДНОГО peer объекта (без отдельного дефиса перед podSelector). Тогда matchятся только Pods, которые одновременно в matching namespace И имеют matching pod labels.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-02-q3",
+      "type": "true-false",
+      "question": "from: [] (пустой список peers) и отсутствие поля from в ingress rule — семантически эквивалентны.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Противоположности. from: [] — пустой список, никто не подходит, rule НИКОМУ не открывает доступ (deny). Отсутствующее from (только ports) — нет ограничения по источнику, любой может (allow от всех). Это subtle, но критично.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-02-q4",
+      "type": "multiple-choice",
+      "question": "Можно ли в одном peer объекте указать ipBlock и podSelector?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да, это AND — matches IP из CIDR И Pod с label."
+        },
+        {
+          "id": "b",
+          "text": "Да, это OR."
+        },
+        {
+          "id": "c",
+          "text": "Нет, API server отвергает такую комбинацию — ipBlock взаимоисключающий с podSelector/namespaceSelector в одном peer."
+        },
+        {
+          "id": "d",
+          "text": "Да, но только если cidr включает Pod CIDR."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "ipBlock работает на L3 (IP-адрес), podSelector — на Pod identity (labels). Они на разных уровнях, и API server не позволяет AND-комбинировать их в одном peer. Если нужно матчить и IP-блок, и Pods — это два разных элемента списка (OR).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-02-q5",
+      "type": "multiple-choice",
+      "question": "NetworkPolicy в namespace backend, podSelector targets app=api. В ingress.from написано: - podSelector: matchLabels: {app: web}. Хотите разрешить web из namespace frontend. Это работает?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да, podSelector matches Pods app=web во всех namespaces."
+        },
+        {
+          "id": "b",
+          "text": "Нет. podSelector без namespaceSelector matches только Pods в namespace policy (backend). Pods app=web в frontend не подходят. Нужно добавить namespaceSelector."
+        },
+        {
+          "id": "c",
+          "text": "Да, если в Pod есть label namespace=frontend."
+        },
+        {
+          "id": "d",
+          "text": "Зависит от настроек CNI."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "podSelector без namespaceSelector внутри peer matches Pods только в namespace policy (backend). Чтобы разрешить cross-namespace, нужен AND peer с namespaceSelector matchLabels kubernetes.io/metadata.name: frontend и podSelector matchLabels app: web.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

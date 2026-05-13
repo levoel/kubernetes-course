@@ -1,0 +1,71 @@
+{
+  "lessonSlug": "02-architecture/05-controllers",
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-05" },
+  "questions": [
+    {
+      "id": "k8s-m02-05-q1",
+      "type": "multiple-choice",
+      "question": "Что создаёт Deployment, когда вы делаете `kubectl apply -f deployment.yaml`?",
+      "options": [
+        {"id": "a", "text": "DeploymentController создаёт Pod-ы напрямую"},
+        {"id": "b", "text": "DeploymentController создаёт ReplicaSet, который потом создаёт Pod-ы через ReplicaSetController"},
+        {"id": "c", "text": "DeploymentController создаёт StatefulSet, который потом создаёт Pod-ы"},
+        {"id": "d", "text": "Pod-ы создаются scheduler-ом напрямую из Deployment-объекта"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Deployment НЕ создаёт Pod-ы напрямую. Цепочка: DeploymentController watch-ит Deployment-ы, видит новый Deployment, создаёт ReplicaSet (с именем <deployment>-<hash-podtemplate>) с ownerReferences на Deployment. ReplicaSetController watch-ит ReplicaSet-ы, видит новый RS с replicas=N, создаёт N Pod-объектов с ownerReferences на ReplicaSet. У Pod-ов .spec.nodeName пустой. scheduler watch-ит unscheduled Pod-ы, выбирает ноду, делает binding. kubelet на ноде запускает контейнеры. Это каскад с уровнями ownership: Deployment → ReplicaSet → Pod. ownerReferences позволяет GarbageCollector каскадно удалять при delete owner-а.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-05-q2",
+      "type": "true-false",
+      "question": "В HA control plane все 3 реплики kube-controller-manager работают параллельно и обрабатывают разные ресурсы, чтобы делить нагрузку.",
+      "correctAnswer": false,
+      "explanation": "Неверно. Только ОДИН инстанс controller-manager (и scheduler) активен в любой момент — лидер. Остальные 2 на standby. Это сделано чтобы избежать гонок: если бы 3 инстанса параллельно reconcile-или один Deployment, они могли бы создать дублирующие ReplicaSet-ы. Лидерство координируется через Lease объект в coordination.k8s.io/v1 (kube-system namespace). Текущий лидер обновляет renewTime каждые ~10 сек. Если renewals прекращаются (упал, network glitch) — Lease expires, другой инстанс claim-ит, становится новым лидером. Это обеспечивает HA, но не parallel processing.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-05-q3",
+      "type": "multiple-choice",
+      "question": "Что такое informer / shared cache в controller-manager?",
+      "options": [
+        {"id": "a", "text": "Прокси-сервер между controller-manager и apiserver"},
+        {"id": "b", "text": "Логирование всех WATCH-events для audit"},
+        {"id": "c", "text": "Singleton-кэш per resource type, который собирает WATCH-stream от apiserver и хранит in-memory копию объектов, разделяемую между всеми controllers"},
+        {"id": "d", "text": "Cron-задача, которая каждые 10 секунд делает LIST всех объектов"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "Shared informer — фундамент масштабируемости client-go SDK. Это singleton кэш per (resource type) в процессе controller-manager. Один informer на тип ресурса. Делает LIST → набивает кэш → WATCH → применяет updates к кэшу. Все controllers, которым нужно читать тот же тип, читают из этого общего in-memory кэша (microsecond операция), не GET-ят apiserver каждый раз. Также шарят watch-stream — apiserver видит ОДИН watch на тип, а не один per controller. Это позволяет иметь десятки controllers с минимальной нагрузкой на apiserver. EventHandlers (Add/Update/Delete callbacks) информируют конкретные controllers о изменениях.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-05-q4",
+      "type": "multiple-choice",
+      "question": "Что произойдёт при `kubectl delete pod nginx-7d4b9f-abc`, где Pod owned by ReplicaSet nginx-7d4b9f?",
+      "options": [
+        {"id": "a", "text": "GarbageCollector удалит весь ReplicaSet и все его Pod-ы каскадно"},
+        {"id": "b", "text": "Pod удалится, и ReplicaSetController в свой следующий reconcile увидит, что Pod-ов теперь меньше чем нужно (replicas), создаст новый Pod"},
+        {"id": "c", "text": "Команда вернёт ошибку — нельзя удалять Pod, owned by ReplicaSet, без удаления самого RS"},
+        {"id": "d", "text": "Удаление зависнет до ручного снятия finalizer-а"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Удаление child-объекта (Pod) не запускает GC и не удаляет owner-а (ReplicaSet). GC активен только когда удаляется owner. После delete Pod-а ReplicaSetController в следующий reconcile (через informer event ADDED→DELETED Pod) увидит: replicas=3, actual=2, нужно создать 1. Создаст новый Pod с новым random suffix (например, nginx-7d4b9f-xyz). Это фундаментальное свойство reconcile loop — actual state стремится к desired state. Поэтому 'удалить отдельный Pod' не помогает — он будет восстановлен. Чтобы реально удалить — нужно удалить ReplicaSet или Deployment (тогда GC каскадно удалит Pod-ы).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-05-q5",
+      "type": "multiple-choice",
+      "question": "Что такое cloud-controller-manager и почему его выделили из kube-controller-manager?",
+      "options": [
+        {"id": "a", "text": "Это альтернативное название controller-manager для облачных кластеров"},
+        {"id": "b", "text": "Это процесс, который содержит cloud-specific controllers (LoadBalancer provisioning, route management, cloud-aware node lifecycle), вынесенный из main K8s codebase чтобы ядро оставалось cloud-agnostic"},
+        {"id": "c", "text": "Это сервис, который запускается только в EKS и автоматически масштабирует cluster"},
+        {"id": "d", "text": "Это компонент, который шифрует трафик между cloud-провайдером и K8s API"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "cloud-controller-manager (CCM) — отдельный процесс с cloud-specific controllers: ServiceController (создание LoadBalancer-ов через AWS ELB / GCP LB / Azure LB API), RouteController (настройка VPC routing tables для Pod-IP), NodeController в cloud-варианте (узнаёт через cloud API когда нода реально удалена). Раньше эти controllers жили внутри kube-controller-manager как in-tree код для каждого провайдера, что мешало модульности K8s. С выделением CCM кор K8s стал cloud-agnostic, а каждый провайдер поставляет свой CCM binary. В onPrem кластерах CCM нет, и Service типа LoadBalancer останется в Pending — решается через MetalLB или kube-vip.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

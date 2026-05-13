@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "12-probes/01-probes-overview",
+  "moduleId": "12-probes",
+  "_meta": {
+    "idPrefix": "k8s-m12-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m12-01-q1",
+      "type": "multiple-choice",
+      "question": "Что делает kubelet при failure livenessProbe?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Удаляет Pod из Endpoints соответствующих Services."
+        },
+        {
+          "id": "b",
+          "text": "Убивает контейнер и применяет restartPolicy. Pod остаётся, рестартуется только контейнер внутри Pod (IP, volumes сохраняются)."
+        },
+        {
+          "id": "c",
+          "text": "Удаляет Pod целиком и создаёт новый через ReplicaSet."
+        },
+        {
+          "id": "d",
+          "text": "Просто пишет event и ничего больше не делает."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "livenessProbe FAIL → kubelet kill контейнер (SIGTERM, ждёт terminationGracePeriodSeconds, потом SIGKILL), затем создаёт новый контейнер по restartPolicy. Pod остаётся тот же — рестартуется только контейнер. Это инструмент восстановления зависшего процесса.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-01-q2",
+      "type": "multiple-choice",
+      "question": "readinessProbe FAIL. Что произойдёт с контейнером и трафиком?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Контейнер убивается, новый стартует."
+        },
+        {
+          "id": "b",
+          "text": "Контейнер продолжает работать, Pod IP удаляется из Endpoints всех Services — никакого нового трафика по Service. kubectl get pod показывает READY 0/1."
+        },
+        {
+          "id": "c",
+          "text": "Pod полностью удаляется."
+        },
+        {
+          "id": "d",
+          "text": "Ничего, readinessProbe не влияет на трафик."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "readiness — это про маршрутизацию, не lifecycle. При FAIL kubelet обновляет Pod.status.conditions[Ready]=False, Endpoint controller вырезает Pod из Endpoints/EndpointSlices. Контейнер живой. Use case: temporary unavailability (БД отвалилась, кэш прогревается).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-01-q3",
+      "type": "true-false",
+      "question": "startupProbe выполняется параллельно с livenessProbe и readinessProbe с момента старта контейнера.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Пока startupProbe не PASS, kubelet НЕ запускает liveness и readiness probes. После первого success startupProbe отключается навсегда (для этого экземпляра контейнера), и активируются остальные. Это и есть смысл startup — защитить первую фазу старта от агрессивной liveness.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-01-q4",
+      "type": "multiple-choice",
+      "question": "Java Spring Boot app стартует 60-90 секунд. Какой probe правильно использовать для защиты этой фазы?",
+      "options": [
+        {
+          "id": "a",
+          "text": "livenessProbe с initialDelaySeconds: 120."
+        },
+        {
+          "id": "b",
+          "text": "startupProbe с failureThreshold большим (например, 12 × 10s = 2 минуты)."
+        },
+        {
+          "id": "c",
+          "text": "readinessProbe с initialDelaySeconds: 120."
+        },
+        {
+          "id": "d",
+          "text": "Никакого probe, контейнер сам разберётся."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "startupProbe защищает первую фазу — даём app до 2-3 минут на startup. После первого success активируется livenessProbe с агрессивными settings (failureThreshold: 3, periodSeconds: 10 → 30s до restart на настоящем зависании). initialDelaySeconds на liveness — устаревший паттерн, скрывает диагностику первых минут.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-01-q5",
+      "type": "multiple-choice",
+      "question": "Почему использовать один и тот же endpoint /health для liveness и readiness — анти-паттерн?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это не анти-паттерн, нормальная практика."
+        },
+        {
+          "id": "b",
+          "text": "Когда /health fail-ит (например, БД отвалилась), оба probes fail одновременно: readiness вырезает из трафика (ОК), но liveness рестартует контейнер. Цель readiness (дать app восстановиться без рестарта) теряется."
+        },
+        {
+          "id": "c",
+          "text": "kubelet не разрешает использовать один endpoint в двух probes."
+        },
+        {
+          "id": "d",
+          "text": "Это создаёт двойную нагрузку на endpoint."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Probes имеют принципиально разные действия при failure. Если оба смотрят на одно и то же — оба сработают, и Pod будет рестартован, что не лечит external dependency. Правильно: /healthz (только процесс жив, без deps) для liveness, /ready (с критичными deps) для readiness.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

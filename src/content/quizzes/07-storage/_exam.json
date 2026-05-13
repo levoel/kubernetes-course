@@ -1,0 +1,144 @@
+{
+  "lessonSlug": "07-storage/_exam",
+  "moduleId": "07-storage",
+  "_meta": {
+    "idPrefix": "k8s-m07-exam",
+    "description": "Module exam: 10 questions across storage. Use IDs k8s-m07-exam-q1..q10"
+  },
+  "questions": [
+    {
+      "id": "k8s-m07-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какой тип volume имеет жизненный цикл, привязанный к Pod-у (удаляется при удалении Pod) и хранится на node disk по умолчанию, но может быть переключён в RAM через medium: Memory?",
+      "options": [
+        { "id": "a", "text": "hostPath" },
+        { "id": "b", "text": "persistentVolumeClaim" },
+        { "id": "c", "text": "emptyDir" },
+        { "id": "d", "text": "configMap" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "emptyDir — самый простой эфемерный volume. Создаётся пустой при создании Pod, удаляется при удалении Pod. По умолчанию хранится в /var/lib/kubelet/pods/<uid>/volumes/kubernetes.io~empty-dir/ на node disk. С medium: Memory переключается на tmpfs (RAM) — быстрее, но место в tmpfs занимает memory budget Pod-а (считается в memory limit). Use cases: scratch space, shared FS между контейнерами Pod-а, fast cache. hostPath — это mount с node, не эфемерный. PVC — это persistent storage, переживает Pod. configMap — special volume для конфига, эфемерный, но не имеет medium: Memory концепта.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-exam-q2",
+      "type": "multiple-choice",
+      "question": "PVC создан в namespace 'team-a'. Pod в namespace 'team-b' ссылается на этот PVC через volumes.persistentVolumeClaim.claimName. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Pod успешно mount-нет PVC — PVC cluster-scoped" },
+        { "id": "b", "text": "Pod не сможет mount-нуть — PVC namespaced, поиск идёт только в namespace Pod-а; Pod останется в ContainerCreating с ошибкой persistentvolumeclaim not found" },
+        { "id": "c", "text": "K8s автоматически создаст копию PVC в namespace 'team-b'" },
+        { "id": "d", "text": "Cross-namespace PVC sharing требует только аннотации в Pod spec" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PVC — namespaced ресурс. Когда Pod ссылается на claimName: shared-data, K8s ищет PVC с этим именем в namespace САМОГО Pod-а (a не где-то ещё). Если PVC в 'team-a', а Pod в 'team-b' — K8s видит, что PVC team-b/shared-data не существует, Pod не стартует. Это by design — изоляция namespace. Если нужен cross-namespace доступ к одному backend storage: вариант 1 — создать одинаковые PV в обоих namespace (если static), вариант 2 — создать два PVC, каждый с собственным PV, указывающим на один backend (NFS path), вариант 3 — использовать CRD CrossNamespaceVolumeDataSource (alpha) для cross-namespace data source. Native cross-namespace PVC sharing в K8s не существует. Это часто удивляет новичков — но логика namespace изоляции работает и для storage.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-exam-q3",
+      "type": "multiple-choice",
+      "question": "В кластере AWS EKS multi-AZ при создании PVC через SC с volumeBindingMode: WaitForFirstConsumer, PVC показывает status: Pending. Это нормально или ошибка?",
+      "options": [
+        { "id": "a", "text": "Ошибка — PVC должен немедленно стать Bound" },
+        { "id": "b", "text": "Это by design: WaitForFirstConsumer держит PVC в Pending до момента, пока scheduler не выберет node для Pod-а, использующего PVC; после этого provisioner создаёт PV в той же AZ — это правильное поведение для zonal storage" },
+        { "id": "c", "text": "Это значит, что provisioner упал" },
+        { "id": "d", "text": "Нужно вручную создать PV для bind" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "WaitForFirstConsumer — это специально задержанное binding. Цель — учесть topology constraints (зону, region, node affinity) при провижионинге storage. PVC создан, но без 'first consumer' (Pod, который его использует) provisioner не знает, в какой AZ создавать PV. Поэтому PVC stays Pending. Когда появляется Pod, scheduler выбирает node — provisioner получает событие и создаёт PV в той же AZ. PVC переходит в Bound, Pod стартует. Если Pod так и не создаётся — PVC будет вечно в Pending, что и есть expected behavior (а не bug). Это обязательно для multi-AZ кластеров с zonal storage (EBS, GCP zonal PD, Azure zonal disk). С Immediate binding mode PV создаётся сразу в случайной AZ — и потом Pod может попасть на node в другой AZ → Multi-Attach error.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-exam-q4",
+      "type": "multiple-choice",
+      "question": "Команда mistake-нула и удалила namespace вместе с критичной PVC через kubectl delete namespace prod. На SC был указан reclaimPolicy: Delete, и backend — AWS EBS. Что было сделано неправильно для production и как можно было сохранить данные?",
+      "options": [
+        { "id": "a", "text": "Ничего нельзя было сделать — namespace delete необратим" },
+        { "id": "b", "text": "Для production critical PVC reclaimPolicy: Delete опасен — при удалении PVC EBS volume тоже удаляется (потеря данных). Безопаснее: SC с reclaimPolicy: Retain (PV остаётся в Released, данные на EBS целы, можно вручную восстановить через kubectl patch pv claimRef: null); плюс external backups через Velero для disaster recovery" },
+        { "id": "c", "text": "Нужно было использовать hostPath вместо PVC" },
+        { "id": "d", "text": "Достаточно было сделать PVC immutable" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это типичная production ошибка. reclaimPolicy: Delete (default для dynamically provisioned PV) означает: при удалении PVC автоматически удаляется PV и backend storage. Это удобно для эфемерных workloads (test, dev), но опасно для production. Безопасный setup: (1) StorageClass для production data использует reclaimPolicy: Retain — при удалении PVC, PV переходит в Released, backend EBS volume остаётся. Можно вручную восстановить: kubectl patch pv <pv> -p '{\"spec\":{\"claimRef\": null}}' возвращает PV в Available; новый PVC может на него bind. (2) Отдельно — namespace deletion protection через admission webhook или namespace finalizers. (3) RBAC на namespace delete должен быть ограничен; (4) Velero / Kasten для регулярных backups в off-site storage — для disaster recovery, когда reclaimPolicy: Retain не помогает (например, drift в учётке cloud провайдера). Многоуровневая защита: reclaimPolicy + RBAC + backups.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-exam-q5",
+      "type": "true-false",
+      "question": "Deployment с replicas: 5 и одним PVC ReadWriteOnce — корректная конфигурация для stateful application, потому что K8s автоматически создаст 5 PVC через volumeClaimTemplates.",
+      "correctAnswer": false,
+      "explanation": "Это путаница между Deployment и StatefulSet. Deployment НЕ имеет поля volumeClaimTemplates — это специфично для StatefulSet. У Deployment-а volumes указываются один раз и shared между всеми replicas. С replicas: 5 и одним PVC RWO: все 5 Pod-ов попытаются mount этот PVC. Один успешно mount-нется на своей node, остальные 4 застрянут в ContainerCreating с Multi-Attach error (RWO позволяет mount только с одной node одновременно). Это анти-паттерн. Для per-Pod independent storage нужно: (a) использовать StatefulSet с volumeClaimTemplates — каждому Pod-у свой PVC (data-app-0..data-app-4); (b) использовать RWX storage (NFS/EFS/CephFS) — все могут mount, но concurrent write на одни файлы требует application-level coordination; (c) уменьшить replicas до 1, если HA не критичен. Deployment подходит для STATELESS apps, где state хранится в external storage (БД через сеть, не PVC) — replicas не нуждаются в собственном storage.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-exam-q6",
+      "type": "multiple-choice",
+      "question": "В Pod указан subPath: nginx.conf для mount-а ConfigMap в /etc/nginx/nginx.conf. Команда обновила ConfigMap. Pod видит обновлённое содержимое?",
+      "options": [
+        { "id": "a", "text": "Да, kubelet всегда auto-update-ит ConfigMap mount-ы (eventual consistency через atomic symlink)" },
+        { "id": "b", "text": "Нет, subPath mount — это bind mount конкретного файла, kubelet НЕ обновляет subPath-mounted файлы при изменении ConfigMap (это документированное поведение); для reload нужно или избавиться от subPath, или сделать Pod рестарт, или использовать application-level reload (SIGHUP)" },
+        { "id": "c", "text": "Зависит от настройки storageMedium ConfigMap" },
+        { "id": "d", "text": "Только если ConfigMap immutable: false" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Документированное ограничение subPath. Обычный (full) ConfigMap mount: kubelet проектирует ConfigMap в директорию через atomic symlink swap — новые значения видны через короткое время (eventual consistency, обычно секунды-минуты). subPath mount: kubelet делает bind mount конкретного файла в конкретный path — это статичный snapshot файла на момент mount, нет watch механизма для обновления. Это by design: subPath обходит logic atomic update. Решения: (1) убрать subPath — mount-ить весь ConfigMap в директорию, использовать nginx 'include /etc/nginx/conf.d/*' и т.п.; (2) удалять Pod при изменении ConfigMap (через сторонние инструменты типа Reloader, который watch ConfigMap и rolling update Deployment); (3) application reload mechanism: nginx -s reload через post-start или sidecar; (4) использовать аннотацию на template Deployment 'configmap-hash' — изменение hash триггерит rolling update. На CKAD стоит знать ограничение subPath.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-exam-q7",
+      "type": "multiple-choice",
+      "question": "Команда создала PVC размером 50Gi, через 3 месяца хочет увеличить до 200Gi. Что должно быть true в кластере и каков command?",
+      "options": [
+        { "id": "a", "text": "Нельзя — нужно удалить PVC и создать новый" },
+        { "id": "b", "text": "StorageClass должен иметь allowVolumeExpansion: true; команда: kubectl patch pvc <name> -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"200Gi\"}}}}'; external-resizer вызовет ControllerExpandVolume у driver (backend resize), затем NodeExpandVolume сделает filesystem resize (resize2fs для ext4 / xfs_growfs для xfs) online без рестарта Pod-а" },
+        { "id": "c", "text": "Достаточно отредактировать PV.spec.capacity вручную" },
+        { "id": "d", "text": "Только StatefulSet поддерживает expansion" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Volume expansion — стандартный flow в K8s. Prerequisites: (1) SC имеет allowVolumeExpansion: true (без этого API server отклонит patch); (2) CSI driver поддерживает CONTROLLER_EXPAND_VOLUME (все основные cloud drivers поддерживают); (3) filesystem поддерживает online resize: ext4 и xfs — да, ntfs — нет. Команда: kubectl patch pvc app-data -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"200Gi\"}}}}'. Дальше автоматически: external-resizer sidecar в CSI controller pod ловит event, вызывает gRPC ControllerExpandVolume у driver. Driver делает resize на backend (AWS ModifyVolume для EBS — операция занимает минуты, может быть с cooling period 6 часов между modifications). Когда backend resize complete, на node, где volume mounted, kubelet вызывает NodeExpandVolume — node plugin запускает resize2fs/xfs_growfs. Pod видит новый размер онлайн. PVC.status.capacity обновляется. Только увеличение — нельзя shrink (опасно для filesystem integrity).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-exam-q8",
+      "type": "multiple-choice",
+      "question": "VolumeSnapshotClass deletionPolicy: Delete vs Retain — практическая разница для production strategy?",
+      "options": [
+        { "id": "a", "text": "Никакой разницы, оба значения equivalent" },
+        { "id": "b", "text": "Delete: при удалении VolumeSnapshot объекта (kubectl delete vs) backend snapshot тоже удаляется через driver — удобно для эфемерных автоматических snapshots, чтобы backend storage не накапливал unused snapshots. Retain: backend snapshot остаётся даже после удаления K8s объекта — для compliance и защиты от случайного namespace delete; восстановить можно через reimport нового VolumeSnapshot к существующему VolumeSnapshotContent" },
+        { "id": "c", "text": "Delete блокирует rollback, Retain разрешает" },
+        { "id": "d", "text": "Retain работает только в LTS K8s версиях" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Аналог reclaimPolicy для snapshots. Delete (default) — при kubectl delete volumesnapshot driver удаляет backend snapshot и VolumeSnapshotContent. Удобно для автоматических snapshots, которые создаются по расписанию (CronJob каждые 6 часов), у которых retention managed на уровне K8s (например, 7 дней — старше snapshots удаляются автоматически). Без Delete backend storage накапливал бы unused snapshots, что увеличивает billing и захламляет account. Retain — backend snapshot остаётся жить, VolumeSnapshotContent тоже остаётся в etcd, K8s VolumeSnapshot объект удаляется. Это для: (1) compliance — snapshots должны жить определённое время independent of K8s; (2) защита от случайного namespace delete; (3) долгосрочные backups, которые managed external system. Восстановить связку: создать новый VolumeSnapshot с явной ссылкой на VolumeSnapshotContent (через volumeSnapshotContentName в source). Note: даже с правильным deletionPolicy, snapshot не равно backup — для disaster recovery (потеря региона) нужен off-site backup типа Velero.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-exam-q9",
+      "type": "multiple-choice",
+      "question": "Какой компонент в архитектуре CSI отвечает за mount/unmount volume в конкретный Pod на конкретной node?",
+      "options": [
+        { "id": "a", "text": "external-provisioner sidecar" },
+        { "id": "b", "text": "kube-controller-manager" },
+        { "id": "c", "text": "Node plugin (DaemonSet с CSI driver + node-driver-registrar sidecar), который через NodePublishVolume gRPC делает реальный mount в /var/lib/kubelet/pods/<uid>/volumes — это runs локально на каждой node, потому что mount это node-level операция" },
+        { "id": "d", "text": "kubelet напрямую — без участия CSI" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "CSI driver разделён на два plugin: Controller plugin и Node plugin. Controller plugin (обычно Deployment с одной replica) — для cluster-level операций: CreateVolume (provision), ControllerPublishVolume (attach to node, для AWS EBS — это API call к AWS). Node plugin (DaemonSet — runs на каждой node) — для node-level операций: NodeStageVolume (mount on a global node path), NodePublishVolume (bind mount в Pod-овую директорию), Unmount. Логика разделения: mount/unmount — это операция OS-уровня, должна выполняться на конкретной node, поэтому Node plugin DaemonSet. Provisioning, attach — это API calls к cloud, могут идти из любой точки кластера, поэтому Controller plugin Deployment. kubelet через gRPC общается с Node plugin (через socket /var/lib/kubelet/plugins/<driver>/csi.sock), вызывает NodePublish при старте Pod-а. external-provisioner sidecar — это watch PVC events на cluster level и вызывает Controller plugin, не Node.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-exam-q10",
+      "type": "multiple-choice",
+      "question": "Team создаёт StatefulSet с volumeClaimTemplates. После scale down с replicas 5 до 3 заметили, что PVC data-app-3 и data-app-4 остаются в кластере. Это bug или by design? Как настроить автоматическое удаление?",
+      "options": [
+        { "id": "a", "text": "Bug — PVC должны автоматически удаляться при scale down" },
+        { "id": "b", "text": "By design — PVC сохраняются для защиты данных (stateful workloads хранят критичные данные на этих PVC, accidental scale down не должен их потерять); с v1.27 GA можно настроить spec.persistentVolumeClaimRetentionPolicy: { whenScaled: Delete, whenDeleted: Delete } чтобы PVC удалялись автоматически при scale down или удалении StatefulSet — но это нужно явно выбрать осознанно" },
+        { "id": "c", "text": "Это race condition kubelet, обновитесь до latest" },
+        { "id": "d", "text": "Нужен RBAC для удаления PVC" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Default behavior StatefulSet — PVC, созданные через volumeClaimTemplates, переживают и scale down, и удаление самого StatefulSet. Логика: на этих PVC лежат критичные данные stateful workload (БД, log segments, Raft journal). Accidental scale down (replicas 5 → 3) не должен удалить данные двух replicas. Если позже сделать scale up обратно до 5 — старые PVC data-app-3 и data-app-4 переподключаются к новым Pod-ам app-3 и app-4 (по именам). Это защита от ошибок оператора. С v1.27 GA — поле spec.persistentVolumeClaimRetentionPolicy с whenDeleted (что делать при удалении STS) и whenScaled (что при scale down). Default — Retain для обоих. Можно поставить Delete: { whenDeleted: Delete, whenScaled: Delete } — теперь PVC удаляются автоматически. Уместно для: dev/staging environments; эфемерные stateful workloads (in-memory cache на persistent disk для быстрого warm-up). Production БД — почти всегда Retain, ручное удаление PVC при decommissioning.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

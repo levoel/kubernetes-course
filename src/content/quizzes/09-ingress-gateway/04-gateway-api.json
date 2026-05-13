@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "09-ingress-gateway/04-gateway-api",
+  "moduleId": "09-ingress-gateway",
+  "_meta": {
+    "idPrefix": "k8s-m09-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m09-04-q1",
+      "type": "multiple-choice",
+      "question": "Какие три объекта составляют основу Gateway API, и какие роли их создают?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Gateway, Route, Service — все создаёт cluster admin."
+        },
+        {
+          "id": "b",
+          "text": "GatewayClass (cluster admin), Gateway (infrastructure team), HTTPRoute (app team) — разделение ответственности по трём ролям."
+        },
+        {
+          "id": "c",
+          "text": "Ingress, IngressController, Service — те же объекты что в Ingress API, но переименованы."
+        },
+        {
+          "id": "d",
+          "text": "Listener, Route, Endpoint — все создаёт app developer."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Role separation — главная идея Gateway API. GatewayClass — cluster-scoped, создаёт админ кластера, ссылается на controller (аналог IngressClass). Gateway — namespaced, создаёт infrastructure team, описывает реальный инстанс LB с listeners и TLS. HTTPRoute — namespaced, создаёт app team, описывает routing-правила и attach к Gateway через parentRefs. В Ingress всё это один объект, который правят все три роли, в Gateway API — три объекта, каждая роль владеет своим.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-04-q2",
+      "type": "multiple-choice",
+      "question": "В HTTPRoute поле `backendRefs` содержит `[{name: api-v1, weight: 90}, {name: api-v2, weight: 10}]`. Что это значит?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Сначала весь трафик пойдёт в api-v1, и если он недоступен — fallback на api-v2."
+        },
+        {
+          "id": "b",
+          "text": "90% запросов пойдут в api-v1, 10% в api-v2 — это weighted routing (canary deployment) native, без annotations."
+        },
+        {
+          "id": "c",
+          "text": "api-v1 получит запросы со status priority 90, api-v2 — 10."
+        },
+        {
+          "id": "d",
+          "text": "api-v2 будет получать только healthcheck-запросы для probe."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Weighted routing — first-class feature в Gateway API. Распределение строго по weight: 90/10 в этом примере. Это native решение для canary deployments, A/B тестирования. В Ingress такое делается через vendor-specific annotations (nginx.ingress.kubernetes.io/canary), что было vendor lock-in. Gateway API стандартизирует это и делает портативным между controllers.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-04-q3",
+      "type": "multiple-choice",
+      "question": "HTTPRoute в namespace `shop` хочет attach к Gateway в namespace `infra`. Что должно быть настроено, чтобы это работало?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Достаточно указать в HTTPRoute `parentRefs.namespace: infra` — Kubernetes автоматически разрешит cross-NS."
+        },
+        {
+          "id": "b",
+          "text": "На Gateway в `spec.listeners[].allowedRoutes.namespaces` должна быть настройка, разрешающая attach из namespace `shop` (например, `from: All` или `from: Selector` с matching labels). Без этого Gateway откажется принимать HTTPRoute из других NS."
+        },
+        {
+          "id": "c",
+          "text": "Это запрещено по спецификации Gateway API — нужно либо мигрировать Gateway, либо HTTPRoute."
+        },
+        {
+          "id": "d",
+          "text": "Нужно создать RoleBinding для service account HTTPRoute в namespace infra."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Cross-namespace routing — мощная фича Gateway API, но требует явного consent от owner Gateway. `allowedRoutes.namespaces.from` контролирует доступ: `Same` (только тот же NS), `All` (любой), `Selector` (matching labels). Это безопасность: infrastructure team решает, какие team-ы могут использовать их Gateway. Это решает проблему shared Ingress controller, где любой Ingress в любом NS может перехватить host (например, через ошибку).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-04-q4",
+      "type": "true-false",
+      "question": "Gateway API — это расширение Kubernetes core API, встроенное по умолчанию в любой кластер с v1.30+.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Gateway API — это **CRDs** из отдельного проекта (sig-network-gateway-api), которые нужно устанавливать явно. Не входит в Kubernetes core. Установка: `kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.1.0/standard-install.yaml`. Плюс — controller, поддерживающий Gateway API (Envoy Gateway, Cilium, Istio, NGINX Gateway Fabric). Ingress в отличие от этого встроен в Kubernetes (apiVersion networking.k8s.io/v1).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-04-q5",
+      "type": "multiple-choice",
+      "question": "В Gateway API есть `GRPCRoute` отдельно от `HTTPRoute`. Зачем, если gRPC работает поверх HTTP/2?",
+      "options": [
+        {
+          "id": "a",
+          "text": "GRPCRoute использует gRPC-Web вместо HTTP/2."
+        },
+        {
+          "id": "b",
+          "text": "GRPCRoute даёт native матчинг по gRPC service и method из proto-описания (например, `service: order.OrderService, method: ListOrders`), что недоступно через HTTP path matching. Это нативный first-class gRPC support."
+        },
+        {
+          "id": "c",
+          "text": "GRPCRoute поддерживает только TLS, а HTTPRoute — plain HTTP."
+        },
+        {
+          "id": "d",
+          "text": "Разные намеренно — GRPCRoute deprecated, его удалят в следующей версии."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Хотя gRPC бегает на HTTP/2, его routing-семантика отличается: каждый RPC = HTTP POST на `/<service>/<method>`. Через HTTPRoute path matching это работало бы, но не семантично. GRPCRoute позволяет матчить по нативным понятиям — service name и method name из proto. Это куда более удобно: можно роутить `order.OrderService/ListOrders` отдельно от `order.OrderService/CreateOrder`. В Ingress такого нативного gRPC нет вообще (только annotations).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

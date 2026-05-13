@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "13-resource-management/05-troubleshooting-resources",
+  "moduleId": "13-resource-management",
+  "_meta": {
+    "idPrefix": "k8s-m13-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m13-05-q1",
+      "type": "multiple-choice",
+      "question": "Pod в CrashLoopBackOff. kubectl describe pod показывает Last State Terminated, Reason: OOMKilled, Exit Code 137. Что это значит и куда смотреть?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Container не запустился — image не найден."
+        },
+        {
+          "id": "b",
+          "text": "Container превысил memory.max в cgroup, kernel OOM killer убил процесс (SIGKILL, exit 128+9=137). Дальше: kubectl top pod для реального потребления, kubectl get pod -o yaml для текущего limit. Лечение: поднять limit или искать leak (pprof, heap dump)."
+        },
+        {
+          "id": "c",
+          "text": "Container завершился gracefully."
+        },
+        {
+          "id": "d",
+          "text": "Kubelet не отвечает на node."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "OOMKilled — точная диагностика: container упёрся в memory limit. SIGKILL не перехватывается, поэтому никаких graceful shutdown логов app не оставил. Дальше — реальное использование (top), текущий limit (yaml). Решение зависит от типа проблемы: legitimate потребность (поднять) vs leak (профайлинг).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-05-q2",
+      "type": "multiple-choice",
+      "question": "Pod в Pending 5+ минут. Как диагностировать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl logs <pod> — посмотреть, что приложение пишет."
+        },
+        {
+          "id": "b",
+          "text": "kubectl describe pod <pod>, смотреть секцию Events внизу — реальная причина в Reason=FailedScheduling и Message (Insufficient memory, taint, no PV, exceeded quota...). По Message: kubectl describe nodes / get nodes -o spec.taints / get pvc / describe quota."
+        },
+        {
+          "id": "c",
+          "text": "Удалить и пересоздать Pod."
+        },
+        {
+          "id": "d",
+          "text": "kubectl exec -it <pod>."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Pod в Pending не имеет запущенных containers — logs пустые. Реальная информация в Events секции Pod (kubectl describe). Scheduler пишет туда FailedScheduling с конкретной причиной. Это стандартная отправная точка для Pending диагностики на CKAD.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-05-q3",
+      "type": "true-false",
+      "question": "Evicted и OOMKilled — это одно и то же.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Разные механизмы. OOMKilled — kernel kill процесса внутри cgroup container, когда process упёрся в memory.max этого container. Container exit 137, Pod рестартует по policy. Evicted — kubelet выселяет Pod, когда у самого node заканчиваются ресурсы (memory.available на node ниже threshold). Pod Failed reason=Evicted, controller пересоздаёт на другом node. OOM — про container limit, Evict — про node health.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-05-q4",
+      "type": "multiple-choice",
+      "question": "kubectl top pod возвращает 'error: Metrics API not available'. В чём проблема?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod в Pending."
+        },
+        {
+          "id": "b",
+          "text": "В кластере не установлен metrics-server (отдельный компонент, реализует metrics.k8s.io API). Установка: kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/.../components.yaml. Для kubeadm часто нужен --kubelet-insecure-tls."
+        },
+        {
+          "id": "c",
+          "text": "Кластер не поддерживает CPU метрики."
+        },
+        {
+          "id": "d",
+          "text": "Pod без resources блока."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl top опрашивает metrics.k8s.io/v1beta1 — это aggregated API, реализуемое отдельным деплойментом metrics-server. Он не входит в core Kubernetes (за исключением некоторых managed дистрибутивов). Без него top не работает. Managed (EKS/GKE/AKS) обычно имеет metrics-server из коробки.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-05-q5",
+      "type": "multiple-choice",
+      "question": "В чём разница между soft и hard eviction kubelet?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Soft — для CPU, hard — для memory."
+        },
+        {
+          "id": "b",
+          "text": "Soft eviction: threshold + grace period, Pod получает SIGTERM, успевает graceful shutdown. Hard eviction: threshold уже критичный, kubelet SIGKILL мгновенно, без grace."
+        },
+        {
+          "id": "c",
+          "text": "Soft и hard — синонимы."
+        },
+        {
+          "id": "d",
+          "text": "Hard срабатывает только при API-инициированном delete."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Soft eviction даёт Pod закрыть соединения и сохранить state в течение grace period (по terminationGracePeriodSeconds). Hard eviction — immediate kill, чтобы спасти node от падения. Hard defaults на memory.available ~100Mi. Pod помечается Failed/Evicted, controller (Deployment/RS) пересоздаёт на другом node — штатное self-healing.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "14-security/05-security-best-practices",
+  "moduleId": "14-security",
+  "_meta": {
+    "idPrefix": "k8s-m14-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m14-05-q1",
+      "type": "multiple-choice",
+      "question": "Production secret хранится как обычный K8s Secret. Кластер скомпрометирован, attacker получил etcd backup. Какие данные раскрыты?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Никакие — K8s Secret зашифрован AES-256 по умолчанию."
+        },
+        {
+          "id": "b",
+          "text": "Только данные с label encrypted: true."
+        },
+        {
+          "id": "c",
+          "text": "Все Secrets в plaintext — K8s Secret это лишь base64 (не encryption). Защита: EncryptionConfiguration с KMS provider на kube-apiserver."
+        },
+        {
+          "id": "d",
+          "text": "Только Secrets в namespace kube-system."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "K8s Secret — это base64-encoded payload, не шифрование. Кто получил доступ к etcd (или backup), видит все Secrets в plaintext. Защита: 1) EncryptionConfiguration на kube-apiserver, провайдер KMS (AWS KMS / Vault). 2) External Secrets Operator — Secrets не лежат в etcd.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-05-q2",
+      "type": "multiple-choice",
+      "question": "Где правильно конфигурировать imagePullSecrets для всех Pods приложения, использующих один SA?",
+      "options": [
+        {
+          "id": "a",
+          "text": "В каждом Pod spec.imagePullSecrets — повторять везде."
+        },
+        {
+          "id": "b",
+          "text": "На ServiceAccount.imagePullSecrets — автоматически применяется ко всем Pods с этим SA."
+        },
+        {
+          "id": "c",
+          "text": "В Namespace.spec.imagePullSecrets."
+        },
+        {
+          "id": "d",
+          "text": "В Deployment.spec.template.spec.imagePullSecrets — только там работает."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "imagePullSecrets на SA автоматически применяется ко всем Pods, которые используют этот SA — kubelet берёт их при pull image. Это убирает дублирование. Альтернатива — на каждом Pod, но это error-prone: можно забыть, и Pod даст ImagePullBackOff.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-05-q3",
+      "type": "true-false",
+      "question": "image: nginx (без tag) безопасно использовать в production.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Дважды плохо: 1) implicit tag latest перезаписывается в registry без notice — non-reproducible, невозможный rollback. 2) Public Docker Hub без подписи и без digest pinning — supply chain attack risk. Production: image: registry.example.com/nginx@sha256:abc... — собственный registry, immutable digest.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-05-q4",
+      "type": "multiple-choice",
+      "question": "App SA имеет permissions list pods. После compromise приложения attacker делает list secrets — получает 403 Forbidden. Что произошло?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Bug в apiserver — request должен был пройти."
+        },
+        {
+          "id": "b",
+          "text": "RBAC сработал по least privilege: SA имеет только list pods, не secrets. Apiserver отвергнул запрос. Это правильное поведение."
+        },
+        {
+          "id": "c",
+          "text": "Kubernetes автоматически блокирует все list secrets от Pod."
+        },
+        {
+          "id": "d",
+          "text": "Сетевая ошибка — нужно повторить."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "RBAC сработал как должен по least privilege: точечные permissions ограничили blast radius compromise. Если бы SA имел cluster-admin или view-all — attacker получил бы Secrets. Принцип: каждое приложение имеет собственный SA с минимальными необходимыми permissions.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-05-q5",
+      "type": "multiple-choice",
+      "question": "Что входит в production-grade image security baseline?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только latest tag и public Docker Hub."
+        },
+        {
+          "id": "b",
+          "text": "Минимальный base image (distroless/alpine), digest pinning (@sha256:...), сканирование в CI (Trivy), подпись (cosign), приватный registry."
+        },
+        {
+          "id": "c",
+          "text": "Только runAsNonRoot: true."
+        },
+        {
+          "id": "d",
+          "text": "Только NetworkPolicy default-deny."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Image security — multi-layer: distroless/scratch для уменьшения attack surface (нет shell, нет package manager), digest pinning для immutability, scan в CI для known CVEs, signing для supply chain (verification через admission), private registry для controlled access.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

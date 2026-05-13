@@ -1,0 +1,123 @@
+{
+  "lessonSlug": "04-pods-images/04-dockerfile-images",
+  "moduleId": "04-pods-images",
+  "_meta": {
+    "idPrefix": "k8s-m04-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m04-04-q1",
+      "type": "multiple-choice",
+      "question": "Dockerfile содержит ENTRYPOINT [\"python\"] и CMD [\"app.py\"]. Pod spec задаёт args: [\"debug.py\", \"--verbose\"]. Что запустится в контейнере?",
+      "options": [
+        {
+          "id": "a",
+          "text": "python app.py — args в Pod-spec игнорируется когда есть CMD."
+        },
+        {
+          "id": "b",
+          "text": "python debug.py --verbose — args переопределяет CMD, ENTRYPOINT остаётся."
+        },
+        {
+          "id": "c",
+          "text": "debug.py --verbose — args полностью заменяет всё."
+        },
+        {
+          "id": "d",
+          "text": "Контейнер не стартует, потому что нужно явно задать command."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В Pod spec: command = ENTRYPOINT, args = CMD. Здесь задан только args, поэтому CMD заменён на ['debug.py', '--verbose'], ENTRYPOINT остаётся python. Итог: python debug.py --verbose.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-04-q2",
+      "type": "true-false",
+      "question": "ENTRYPOINT в shell form ('ENTRYPOINT node server.js') корректно обрабатывает SIGTERM от kubelet.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Shell form превращается в /bin/sh -c 'node server.js'. PID 1 — это sh, который не пробрасывает сигналы в дочерний node. SIGTERM от kubelet попадает в sh и игнорируется, через grace period kubelet шлёт SIGKILL. Используйте exec form ENTRYPOINT ['node', 'server.js'] или wrapper типа tini.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-04-q3",
+      "type": "multiple-choice",
+      "question": "В чём главное преимущество multi-stage build с финальным образом на distroless?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Distroless быстрее запускает контейнеры за счёт оптимизированного ядра."
+        },
+        {
+          "id": "b",
+          "text": "Финальный образ меньше и не содержит shell, package manager, build tools — меньше attack surface и быстрее pull."
+        },
+        {
+          "id": "c",
+          "text": "Distroless автоматически даёт ваш Pod root-привилегии без USER инструкции."
+        },
+        {
+          "id": "d",
+          "text": "Это требование CKAD-сертификации для всех production-образов."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Multi-stage позволяет иметь полноценный build environment в build stage и переносить только готовые артефакты в минимальный runtime stage. Distroless как финальный stage — практически голый rootfs с одним бинарником: меньше weight, нет sh для exploit chains, нет apk/apt для последующей установки тулзов.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-04-q4",
+      "type": "multiple-choice",
+      "question": "В Dockerfile неудачно подобран порядок инструкций: 'COPY . .' идёт ДО 'RUN npm ci'. Чем это плохо для CI?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это нарушит multi-stage build — финальный образ получится пустым."
+        },
+        {
+          "id": "b",
+          "text": "Любое изменение в коде инвалидирует кэш слоя COPY, и RUN npm ci пересобирается каждый билд — медленные сборки."
+        },
+        {
+          "id": "c",
+          "text": "kubelet не сможет распарсить такой Dockerfile и упадёт с InvalidImageName."
+        },
+        {
+          "id": "d",
+          "text": "Слой npm ci окажется raw — без оптимизации, увеличивая размер образа в 2 раза."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Docker/BuildKit кэширует слои по хэшу инструкции и input-файлов. COPY . . делает input = весь код, и любое изменение инвалидирует все следующие слои, включая RUN npm ci. Правильный порядок: COPY package*.json + RUN npm ci (кэшируется), затем COPY остальное.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-04-q5",
+      "type": "true-false",
+      "question": "Image digest (nginx@sha256:abc...) гарантирует, что вы получите ровно тот же набор байт каждый раз при pull, даже если registry перепишет тег.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Digest — это sha256 манифеста. Любое изменение содержимого даёт другой digest. Поэтому ссылка по digest immutable: tampering или подмена в registry даст другой digest, и kubelet это заметит. Теги в OCI mutable; digest — единственная криптографическая гарантия.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

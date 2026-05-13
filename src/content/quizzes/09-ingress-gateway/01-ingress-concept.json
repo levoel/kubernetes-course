@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "09-ingress-gateway/01-ingress-concept",
+  "moduleId": "09-ingress-gateway",
+  "_meta": {
+    "idPrefix": "k8s-m09-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m09-01-q1",
+      "type": "multiple-choice",
+      "question": "Вы создали Ingress объект через `kubectl apply -f ingress.yaml`. `kubectl get ingress` показывает объект, но колонка ADDRESS пустая, и curl на host не работает. Самая частая причина?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Неверный apiVersion — нужно extensions/v1beta1."
+        },
+        {
+          "id": "b",
+          "text": "В кластере не установлен Ingress controller — объект лежит в etcd, но никто его не обрабатывает."
+        },
+        {
+          "id": "c",
+          "text": "Service в `backend.service.name` использует ClusterIP, а нужен LoadBalancer."
+        },
+        {
+          "id": "d",
+          "text": "DNS-запись на host пока не пропагировалась."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Ingress по умолчанию никем не обрабатывается в кластере. Это API-объект + отдельный controller (Pods nginx/Traefik/Envoy), который надо установить отдельно. Без controller-а Ingress — это просто запись в etcd, никаких routing-правил не возникает. Это самая частая ошибка новичков на CKAD: думают, что Ingress 'работает из коробки', как Deployment или Service.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-01-q2",
+      "type": "multiple-choice",
+      "question": "В кластере установлены ДВА Ingress controllers — ingress-nginx и AWS Load Balancer Controller. Как Kubernetes понимает, какой controller обрабатывает конкретный Ingress?",
+      "options": [
+        {
+          "id": "a",
+          "text": "По namespace — controller всегда обрабатывает Ingress в своём namespace."
+        },
+        {
+          "id": "b",
+          "text": "По полю `spec.ingressClassName`, которое ссылается на IngressClass с `spec.controller` — controller обрабатывает только Ingress со своей IngressClass."
+        },
+        {
+          "id": "c",
+          "text": "По labels — Ingress должен иметь label, который controller матчит через label selector."
+        },
+        {
+          "id": "d",
+          "text": "Оба controller-а обрабатывают все Ingress, и побеждает тот, кто первый успел."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Механизм такой: IngressClass объект с `spec.controller: k8s.io/ingress-nginx` маркирует, что этот класс обрабатывается ingress-nginx. AWS LB Controller имеет свою IngressClass с `spec.controller: ingress.k8s.aws/alb`. Ingress через `spec.ingressClassName: alb` указывает, какую IngressClass использовать, и только соответствующий controller возьмёт его в обработку. Без указания и без default IngressClass — Ingress будет проигнорирован.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-01-q3",
+      "type": "true-false",
+      "question": "ingress-nginx и nginx-ingress — это один и тот же проект под разными именами.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Это РАЗНЫЕ проекты. ingress-nginx — community проект Kubernetes (kubernetes/ingress-nginx, Apache 2.0). nginx-ingress — продукт от F5/NGINX Inc. (nginxinc/kubernetes-ingress, commercial + open source). У них разные annotations (nginx.ingress.kubernetes.io/ vs nginx.org/), разные controller strings, разные релизы, разные CVE. Путаница в названиях — известный pain point. На собеседовании и в production важно знать, какой именно стоит у вас.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-01-q4",
+      "type": "multiple-choice",
+      "question": "Почему в production обычно один Service `type: LoadBalancer` обслуживает десятки Ingress-объектов, а не создаётся отдельный LB на каждый Ingress?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Kubernetes API запрещает иметь больше одного LoadBalancer Service в кластере."
+        },
+        {
+          "id": "b",
+          "text": "Один LoadBalancer Service выставляет наружу Ingress controller (nginx Pods), который дальше сам делает L7 routing по host/path во все backend Services. Это экономит десятки или сотни долларов в месяц на cloud LB."
+        },
+        {
+          "id": "c",
+          "text": "Каждый LoadBalancer Service занимает уникальный port на узлах, и они быстро закончатся."
+        },
+        {
+          "id": "d",
+          "text": "Это безопасность — один LB легче защитить файрволом."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Cloud LB стоит ~$15-25/мес каждый. Для 10 приложений с отдельными LB — ~$250/мес. Ingress controller решает проблему: один LB перед controller-Pods, controller сам разводит трафик по host/path в десятки backend Services. Один счёт от cloud-провайдера независимо от числа Ingress. Это и есть главная экономическая мотивация Ingress в облаке.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-01-q5",
+      "type": "multiple-choice",
+      "question": "Что делает annotation `ingressclass.kubernetes.io/is-default-class: \"true\"` на IngressClass?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Помечает IngressClass как deprecated и предлагает использовать другой."
+        },
+        {
+          "id": "b",
+          "text": "Делает IngressClass default — Ingress без `spec.ingressClassName` будет обработан этой IngressClass и её controller-ом."
+        },
+        {
+          "id": "c",
+          "text": "Включает default TLS-сертификат для всех Ingress этого класса."
+        },
+        {
+          "id": "d",
+          "text": "Помечает IngressClass как 'не для production'."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Default IngressClass обрабатывает Ingress-объекты без явно указанного `ingressClassName`. Только одна IngressClass в кластере должна быть default, иначе admission webhook (если включён) выдаст ошибку при попытке пометить вторую. Это удобно, когда в кластере один основной controller — Ingress можно создавать без `ingressClassName`, и они автоматически обрабатываются.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

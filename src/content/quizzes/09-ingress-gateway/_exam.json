@@ -1,0 +1,252 @@
+{
+  "moduleId": "09-ingress-gateway",
+  "_meta": {
+    "idPrefix": "k8s-m09-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m09-exam-q1",
+      "type": "multiple-choice",
+      "question": "На CKAD задача: 'Создать Ingress `web` ingressClassName `nginx`, маршрут `/api` Prefix → service `api` port 80, `/web` Prefix → service `web` port 80. Time limit 3 минуты.' Самая быстрая команда?",
+      "options": [
+        {
+          "id": "a",
+          "text": "`kubectl create ingress web --class=nginx --rule='/api*=api:80' --rule='/web*=web:80'`"
+        },
+        {
+          "id": "b",
+          "text": "Открыть VIM, написать 30 строк YAML с apiVersion, spec.rules, paths, backend.service."
+        },
+        {
+          "id": "c",
+          "text": "`kubectl run ingress web --image=ingress-controller --paths='/api,/web'`"
+        },
+        {
+          "id": "d",
+          "text": "`kubectl expose ingress web --paths='/api,/web' --services='api,web'`"
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "`kubectl create ingress` с `--rule` — imperative shortcut с v1.19. `*` в конце path означает Prefix. Сэкономит 2-3 минуты vs ручной YAML. На экзамене с тайм-прессингом такие шорткаты — must-know. Ingress validator проверит и создаст. Дальше можно проверить через `kubectl describe ingress web`.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-exam-q2",
+      "type": "multiple-choice",
+      "question": "Ingress определяет path `/foo` с `pathType: Prefix`. URL `/foobar?id=1` будет смаршрутизирован?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да, потому что `/foobar` начинается с `/foo`."
+        },
+        {
+          "id": "b",
+          "text": "Нет, потому что Prefix матчит по path segments (разделённым /), и `/foobar` — это другой segment, не подходит."
+        },
+        {
+          "id": "c",
+          "text": "Да, но только если в annotations включён wildcard mode."
+        },
+        {
+          "id": "d",
+          "text": "Зависит от controller — поведение vendor-specific."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Spec Kubernetes требует, что Prefix `/foo` матчит ровно `/foo($|/.*)` — точное совпадение или с продолжением через `/`. `/foobar` — другой path segment. Это поведение стандартизировано и должно быть одинаково на всех controllers. Самая частая ошибка в production — думать о Prefix как о regex `^/foo.*`. Query string `?id=1` не часть path и игнорируется при матчинге.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-exam-q3",
+      "type": "true-false",
+      "question": "Если в Ingress задан `spec.tls[].secretName: app-tls`, этот Secret обязательно должен иметь тип `kubernetes.io/tls`.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Тип `kubernetes.io/tls` — специальный, валидирует наличие ключей `tls.crt` (полная цепочка PEM) и `tls.key` (private key). Создаётся через `kubectl create secret tls <name> --cert=... --key=...`. Ingress controllers ищут именно этот тип Secret для TLS termination. Opaque Secret не подойдёт — admission webhook ingress-nginx (если включён) отклонит. Также Secret должен быть в том же namespace, что и Ingress.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-exam-q4",
+      "type": "multiple-choice",
+      "question": "Ingress создан, `kubectl get ingress` показывает объект, ADDRESS пустой. `kubectl get ingressclass` показывает: 'No resources found.' Что произошло?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это нормально — IngressClass создаётся автоматически при первом Ingress."
+        },
+        {
+          "id": "b",
+          "text": "В кластере не установлен Ingress controller. IngressClass создаётся controller-ом при его установке. Без controller-а Ingress объекты лежат в etcd, но никто их не обрабатывает — нужно поставить controller (helm install ingress-nginx ...)."
+        },
+        {
+          "id": "c",
+          "text": "Kubernetes ругается на permissions — нужно дать ServiceAccount RBAC роль."
+        },
+        {
+          "id": "d",
+          "text": "Перезапустить kube-apiserver."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "IngressClass создаётся как часть установки controller (обычно через Helm chart). Если её нет — controller не установлен. Это классический CKAD scenario: на экзамене controller обычно уже есть, в реальной жизни — первый шаг новой инсталляции. Решение: установить ingress-nginx через Helm, дождаться появления IngressClass и controller-Pods в namespace ingress-nginx, после чего Ingress начнёт обрабатываться.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-exam-q5",
+      "type": "multiple-choice",
+      "question": "На bare-metal kubeadm кластере установлен ingress-nginx. `kubectl get svc -n ingress-nginx` показывает `EXTERNAL-IP <pending>`. Самое практичное решение для production-like setup?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Подождать 30 минут — Service может задержаться."
+        },
+        {
+          "id": "b",
+          "text": "Установить MetalLB и дать ему диапазон IP вашей сети — он будет эмулировать cloud LoadBalancer для bare-metal."
+        },
+        {
+          "id": "c",
+          "text": "Удалить Service и пересоздать через `kubectl create service`."
+        },
+        {
+          "id": "d",
+          "text": "Переключить cluster на cloud-provider mode."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "MetalLB — стандартное решение для bare-metal. Берёт диапазон IP, выделяет их Service `type: LoadBalancer`, эмулирует поведение cloud LB. Два режима: Layer 2 (ARP, простой, active/passive) и BGP (для serious networking, active/active с router-ом). После установки Service получает реальный IP, и ingress-nginx работает как в облаке. Альтернативы: NodePort (неудобные порты), hostNetwork DaemonSet (привязка к узлам) — обе менее удобны для большинства случаев.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-exam-q6",
+      "type": "multiple-choice",
+      "question": "Какое утверждение про Gateway API правильное?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Gateway API — встроенный API Kubernetes core, доступен из коробки в v1.30+."
+        },
+        {
+          "id": "b",
+          "text": "Gateway API — это CRDs из отдельного проекта, которые надо устанавливать явно (kubectl apply -f standard-install.yaml). Плюс — controller, поддерживающий Gateway API (Envoy Gateway, Cilium, Istio, NGINX Gateway Fabric)."
+        },
+        {
+          "id": "c",
+          "text": "Gateway API заменяет Ingress полностью — Ingress deprecated с v1.32."
+        },
+        {
+          "id": "d",
+          "text": "Gateway API только для service mesh (Istio), для обычного routing не используется."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Gateway API — это CRDs из проекта kubernetes-sigs/gateway-api, не часть Kubernetes core. CRDs устанавливаются отдельно. Controllers, поддерживающие Gateway API: Envoy Gateway, Cilium, Istio, NGINX Gateway Fabric, Kong, AWS Load Balancer Controller, GKE Gateway. Ingress НЕ deprecated — два API живут параллельно. Gateway API подходит и для service mesh, и для regular ingress traffic.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-exam-q7",
+      "type": "multiple-choice",
+      "question": "В HTTPRoute поле `parentRefs: [{name: shop-gateway, namespace: infra}]`. HTTPRoute в namespace `shop`. Что должно быть сделано в Gateway, чтобы attach сработал?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ничего — cross-namespace разрешён по умолчанию."
+        },
+        {
+          "id": "b",
+          "text": "В Gateway `spec.listeners[].allowedRoutes.namespaces` должно быть `from: All` или `from: Selector` с label-selector, матчащим namespace shop. Без этого Gateway отказывается принимать HTTPRoute из других NS."
+        },
+        {
+          "id": "c",
+          "text": "Создать ServiceAccount в namespace infra с правами patch HTTPRoute."
+        },
+        {
+          "id": "d",
+          "text": "Указать в HTTPRoute annotation `gateway.networking.k8s.io/cross-namespace: true`."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Cross-namespace в Gateway API — explicit opt-in. Gateway owner контролирует, кто может attach: `allowedRoutes.namespaces.from`. Варианты: `Same` (только тот же NS), `All` (любой), `Selector` (по labels). Это решает проблему shared Ingress controller, где раньше любой Ingress в любом NS мог случайно перехватить host. В Gateway API — explicit consent от owner.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-exam-q8",
+      "type": "multiple-choice",
+      "question": "Команда хочет canary deployment: 90% трафика → api-v1, 10% → api-v2. Как реализовать через Gateway API HTTPRoute?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Создать два HTTPRoute с одинаковыми matches, один указывает api-v1, другой api-v2."
+        },
+        {
+          "id": "b",
+          "text": "В одном HTTPRoute с `backendRefs: [{name: api-v1, weight: 90}, {name: api-v2, weight: 10}]` — native weighted routing."
+        },
+        {
+          "id": "c",
+          "text": "Через annotation `gateway.networking.k8s.io/canary-weight: 10`."
+        },
+        {
+          "id": "d",
+          "text": "Это невозможно в Gateway API — только через service mesh."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Weighted routing — first-class feature Gateway API. В одном HTTPRoute несколько backendRefs с полем weight, controller распределяет трафик пропорционально. Это решает canary без annotations и vendor lock-in. В Ingress такое делается через ingress-nginx canary annotations или Service mesh, что менее портативно. Gateway API стандартизирует weighted routing — работает одинаково на Envoy Gateway, Cilium, Istio.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-exam-q9",
+      "type": "true-false",
+      "question": "В Ingress можно сделать TLS passthrough — Ingress controller только маршрутизирует TLS-коннект по SNI без расшифровки, передавая шифрованный поток в backend.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Ingress API не поддерживает TLS passthrough nativly. TLS в Ingress — только termination (controller расшифровывает, дальше plain HTTP в backend). Passthrough делается через vendor annotations (ssl-passthrough в ingress-nginx) или через TCP proxy. В Gateway API для этого есть native `TLSRoute` и `Gateway listener` с `tls.mode: Passthrough` — стандартизированно. Если нужен TLS passthrough для mTLS или custom certificate validation в backend — Gateway API более чистое решение.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-exam-q10",
+      "type": "multiple-choice",
+      "question": "Production-сценарий: команда платформы держит wildcard TLS-сертификат `*.example.com` в namespace `platform`. Несколько app teams в разных namespace хотят его использовать. Что выбрать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Дублировать Secret в каждом namespace через CI/CD — единственный путь в Kubernetes."
+        },
+        {
+          "id": "b",
+          "text": "Ingress: невозможно (cross-NS TLS Secret не поддерживается), нужен Gateway API с ReferenceGrant — platform намеренно разрешает каждому team ссылаться на свой TLS Secret. Это нативно и безопасно."
+        },
+        {
+          "id": "c",
+          "text": "Создать ClusterIssuer cert-manager и автоматически выпускать сертификаты в каждом NS."
+        },
+        {
+          "id": "d",
+          "text": "Использовать annotation `cross-namespace-tls: true` в Ingress."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Ingress принципиально не поддерживает cross-namespace TLS Secret — секрет должен быть в том же NS, что и Ingress. Это вынуждало или дублировать Secret (operational pain), или ставить все Ingress в shared namespace (плохо для multi-tenancy). Gateway API решает через ReferenceGrant: owner namespace явно разрешает ссылаться на свои Secret из других NS. Это secure (explicit consent) и эргономично. Плюс cert-manager + ClusterIssuer тоже можно использовать, но через Gateway API можно совместить cert-manager для wildcard в одном NS и ReferenceGrant для использования.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

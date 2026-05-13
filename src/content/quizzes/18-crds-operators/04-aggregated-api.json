@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "18-crds-operators/04-aggregated-api",
+  "moduleId": "18-crds-operators",
+  "_meta": {
+    "idPrefix": "k8s-m18-04",
+    "description": "Use IDs: k8s-m18-04-q1, k8s-m18-04-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m18-04-q1",
+      "type": "multiple-choice",
+      "question": "kubectl top pod возвращает 'error: Metrics API not available'. Куда смотреть первым делом?",
+      "options": [
+        { "id": "a", "text": "kubectl get pods --field-selector status.phase=Running" },
+        { "id": "b", "text": "kubectl get apiservice v1beta1.metrics.k8s.io -o yaml. Посмотреть status.conditions[].type=Available и сопутствующий message. Это покажет, не зарегистрирован APIService, не отвечает endpoint, или TLS handshake fails" },
+        { "id": "c", "text": "kubectl get nodes" },
+        { "id": "d", "text": "Проверить etcd напрямую через etcdctl" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "metrics API (metrics.k8s.io/v1beta1) — это aggregated API, не built-in. Регистрируется через APIService v1beta1.metrics.k8s.io. Если что-то не работает, первая проверка — статус APIService: kubectl get apiservice v1beta1.metrics.k8s.io. Если Available=False, в message будет причина: 'no endpoints' (Pod metrics-server не Running), 'connection refused' (Service не маршрутизирует), 'x509: signed by unknown CA' (caBundle несоответствие). Дальше — kubectl get pods -n kube-system -l k8s-app=metrics-server, kubectl logs metrics-server. Этот diagnostic flow применим к любому aggregated API: APIService → backing Service → Pod → logs.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-04-q2",
+      "type": "multiple-choice",
+      "question": "Главное архитектурное различие CRD от aggregated API:",
+      "options": [
+        { "id": "a", "text": "CRD требует Go-кода, aggregated API — нет" },
+        { "id": "b", "text": "CRD — декларативная регистрация нового resource type, всё handles kube-apiserver (storage в etcd, validation по schema, RBAC, watch). Aggregated API — отдельный полноценный API server рядом с kube-apiserver, проксируется через APIService. AAS управляет своим storage (может быть не etcd), своей validation, своими subresources. CRD — простой, AAS — мощный и сложный" },
+        { "id": "c", "text": "CRD только cluster-scope, AAS только namespace-scope" },
+        { "id": "d", "text": "CRD устарел в v1.25 в пользу AAS" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CRD — это объект apiextensions.k8s.io/v1, регистрирующий новый kind в kube-apiserver. Хранение в etcd кластера, валидация по OpenAPI schema из CRD, RBAC автоматически, никакого кода. AAS — это отдельный Go-сервер (на framework k8s.io/apiserver), реализующий полный K8s API contract. Регистрируется через APIService, kube-apiserver проксирует запросы на него. AAS сам решает: где хранить (etcd / SQL / memory / external), как валидировать, какие subresources поддерживать. Главное различие: CRD получает etcd 'бесплатно', AAS — отдельная программа со своей persistence. 99% extension — CRD; AAS оправдан только когда etcd не подходит как storage (metrics-server, KubeVirt subresources).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-04-q3",
+      "type": "true-false",
+      "question": "metrics-server хранит исторические данные за последние 24 часа, доступные через kubectl top --since=1h.",
+      "correctAnswer": false,
+      "explanation": "metrics-server хранит данные ТОЛЬКО в памяти и ТОЛЬКО current values (rolling window ~60s). При рестарте Pod данные теряются. kubectl top показывает текущий момент времени, не имеет --since флага. Для исторических метрик нужен Prometheus + scraping kubelet/cAdvisor metrics, данные хранятся в TSDB на диске Prometheus. Кроме того, HPA получает текущие значения через metrics-server, а не историю. metrics-server намеренно сделан минималистичным: это maintainable AAS для HPA needs, не observability backend. Для observability — Prometheus, для logs — Loki/Elastic, для traces — Tempo/Jaeger.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-04-q4",
+      "type": "multiple-choice",
+      "question": "В каком из случаев aggregated API оправдан, а CRD не подойдёт?",
+      "options": [
+        { "id": "a", "text": "Хранить declarative state Postgres-кластера (instances, version, backup config)" },
+        { "id": "b", "text": "ML model registry с большими бинарниками (100MB+ per model), versioning, custom storage backend (например, S3 + PostgreSQL metadata) — etcd плохо хранит большие объекты, нужна транзакционная семантика для versioning. AAS позволяет реализовать полноценное хранилище со своей DB" },
+        { "id": "c", "text": "Регистрировать новый Certificate kind в кластере" },
+        { "id": "d", "text": "Создать новый Pod-like ресурс для batch workloads" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ML model registry — типичный case для AAS. (1) Этnum-Сoft объекты содержат большие бинарники или метаданные с complex querying (по labels, по versions). etcd оптимизирован для small declarative state (KB не MB), большие объекты медленно. (2) Нужна versioning с complex semantics — git-like history, blob storage in S3 + metadata в SQL. (3) Custom query endpoints (e.g. GET /models/best?metric=accuracy). CRD не подходит — etcd как storage не справляется с большими объектами и сложными queries. Остальные кейсы (Postgres operator, Certificate, Pod-like) — это classic CRD, etcd хорошо хранит десятки KB declarative state с фиксированным schema. Эвристика: если 'нужно своё хранилище отличное от etcd' — AAS; иначе CRD.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-04-q5",
+      "type": "multiple-choice",
+      "question": "APIService v1beta1.metrics.k8s.io имеет status.conditions[].type=Available, status=False. message: 'failed calling webhook: x509: certificate signed by unknown authority'. В чём проблема?",
+      "options": [
+        { "id": "a", "text": "metrics-server Pod не запущен" },
+        { "id": "b", "text": "TLS handshake между kube-apiserver и metrics-server fails: caBundle в APIService spec не соответствует реальному cert metrics-server (или отсутствует). Production fix — использовать cert-manager для авто-выпуска certs и подстановки caBundle через CA injector. Quick fix для kind/minikube — insecureSkipTLSVerify: true (НЕ для production)" },
+        { "id": "c", "text": "Истёк timeout запроса от kubectl" },
+        { "id": "d", "text": "RBAC не позволяет metrics-server читать nodes" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kube-apiserver проксирует запросы на AAS через HTTPS. Cert AAS должен быть подписан CA, который указан в APIService.spec.caBundle (base64-encoded). Если caBundle отсутствует, неверный, или истёк — TLS handshake fails с x509: unknown authority. Для production правильное решение — cert-manager: создать Issuer (ClusterIssuer), Certificate для metrics-server, и использовать cainjector annotation в APIService, чтобы CA bundle подставлялся автоматически. Quick fix (для kind / dev) — insecureSkipTLSVerify: true в APIService spec; но это означает MitM-risk и не для production. Также частая ошибка — kubelet cert не подписан корневым CA кластера, и тогда нужен --kubelet-insecure-tls на metrics-server (отдельный uninstance).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

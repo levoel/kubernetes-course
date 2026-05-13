@@ -1,0 +1,150 @@
+{
+  "lessonSlug": "19-production-patterns/_exam",
+  "moduleId": "19-production-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m19-exam",
+    "description": "Module-wide exam: 10 hard questions covering all lessons. IDs: k8s-m19-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m19-exam-q1",
+      "type": "multiple-choice",
+      "question": "Production Deployment с replicas=4, rolling update идёт. Клиенты жалуются на intermittent 502. readinessProbe настроена, terminationGracePeriodSeconds=30. preStop hook отсутствует. Где ROOT CAUSE и как починить?",
+      "options": [
+        { "id": "a", "text": "readinessProbe needs to be more strict" },
+        { "id": "b", "text": "Race condition между EndpointSlice update и kube-proxy propagation. Когда Pod помечен Terminating: (1) EndpointSlice controller убирает IP из endpoint мгновенно (etcd update). (2) ПАРАЛЛЕЛЬНО kubelet шлёт SIGTERM в Pod — app закрыл listener. (3) kube-proxy на других нодах ЕЩЁ не успел обновить iptables/IPVS правила — trafic continues to dead Pod в окне 1-5 секунд. Result: connection refused → 502 от ingress/LB. Fix: добавить preStop sleep 5-10s — блокирует SIGTERM на это время, давая kube-proxy distribute update. lifecycle.preStop.exec.command: ['sh', '-c', 'sleep 10']" },
+        { "id": "c", "text": "Replicas=4 слишком мало, нужно 10" },
+        { "id": "d", "text": "Ingress controller plugin сломан" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это самая частая причина 5xx during rolling update. EndpointSlice update идёт через kube-controller-manager → kube-proxy на каждой ноде, что занимает 1-5s sync. За это время kube-proxy ещё держит трафик на dead Pod. preStop sleep — синхронная задержка перед SIGTERM, компенсирует race. Полный production-grade рецепт zero-downtime: readinessProbe + preStop sleep + adequate terminationGracePeriodSeconds + SIGTERM handler в app + minReadySeconds + maxUnavailable=0 + PDB. Если один из 7 пунктов пропущен — drops возможны.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-exam-q2",
+      "type": "multiple-choice",
+      "question": "Dockerfile содержит 'ENTRYPOINT /app/server'. Pod всегда SIGKILL'ed после 30s при rolling update — никогда graceful exit. App handles SIGTERM correctly в коде. В чём проблема?",
+      "options": [
+        { "id": "a", "text": "Нужно увеличить terminationGracePeriodSeconds" },
+        { "id": "b", "text": "PID 1 problem. ENTRYPOINT в shell-form (без квадратных скобок) — Docker запускает /bin/sh -c '/app/server'. /bin/sh становится PID 1, server — child процесс. SIGTERM от kubelet приходит в PID 1 = sh, sh НЕ forwarding в child. Server, хоть и handle SIGTERM в коде, никогда его не получает. После terminationGracePeriodSeconds — SIGKILL прибивает всех насильно (kernel-level signal, нельзя intercept). Fix: exec-form ENTRYPOINT с JSON array: ENTRYPOINT ['/app/server'] — Docker exec server напрямую, он PID 1, SIGTERM приходит ему. Альтернатива — tini как init forwarder" },
+        { "id": "c", "text": "App handlers SIGTERM incorrectly" },
+        { "id": "d", "text": "K8s в этой версии broken" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PID 1 problem — невидимый killer graceful shutdown. Shell-form ENTRYPOINT всегда оборачивает в /bin/sh -c '...', что делает sh PID 1. Linux обращается с PID 1 особенно — он не получает default signal handlers, должен явно handle сигналы. /bin/sh в interactive mode игнорирует SIGTERM. Поэтому при shell-form ENTRYPOINT SIGTERM приходит, но молча игнорируется shell-ом. App-child никогда не знает. Fix variants: (1) Exec-form: ENTRYPOINT [...] (JSON array). (2) tini как init: ENTRYPOINT ['/sbin/tini', '--', '/app/server']. (3) Если есть wrapper script — exec /app/server в финальной строке (exec замещает shell, не fork).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-exam-q3",
+      "type": "multiple-choice",
+      "question": "Production использует envFrom: secretRef для DB password. Team хочет zero-downtime rotation (без rolling restart, без сокращения capacity). Что нужно поменять?",
+      "options": [
+        { "id": "a", "text": "Просто kubectl apply -f новый Secret" },
+        { "id": "b", "text": "Заменить envFrom на volume mount + добавить hot reload logic в app. envFrom это startup-time injection в env переменные — env contained immutable после fork процесса, изменение Secret НЕ reflected. Hot reload через env невозможен фундаментально. Переход: (1) Mount Secret как volume: volumes.secret + volumeMounts.mountPath /etc/secrets. kubelet автоматически syncs mounted Secret примерно за минуту после изменения. (2) В app — fsnotify/inotify watch на /etc/secrets/password. (3) При изменении: создать НОВЫЙ connection pool с новыми credentials, drain старый pool (finish in-flight, close connections), удалить старый. Альтернатива — Vault dynamic secrets с short-lived tokens и periodic refresh в app, никогда нет static rotation problem" },
+        { "id": "c", "text": "Использовать ConfigMap вместо Secret" },
+        { "id": "d", "text": "Увеличить replicas" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "envFrom hot reload не возможен — это OS-level constraint, env immutable после exec. Volume mount Secret обновляется kubelet'ом ~ minute после изменения — это позволяет app watch файл и hot reload без restart. Важно: НЕ subPath mount (subPath не получает update), а full directory mount. App responsibility: реализовать graceful pool migration. Vault dynamic secrets — ещё более production-grade: никаких rotation, потому что каждый credential по definition short-lived (1h TTL), app периодически запрашивает свежий. Это часто complete elimination проблемы 'rotation'.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-exam-q4",
+      "type": "multiple-choice",
+      "question": "Какой 12-factor принцип нарушен, если приложение хранит uploaded user files в /var/lib/app/uploads/ внутри контейнера, и какое production-grade K8s решение?",
+      "options": [
+        { "id": "a", "text": "Никакой не нарушен" },
+        { "id": "b", "text": "Нарушены factors VI (Processes — stateless, share-nothing) и IX (Disposability). При rollout/eviction/OOMKill Pod удаляется — данные исчезают. При replicas>1 разные Pods видят разные файлы. Production-grade fix: (1) Object storage — S3/GCS/Azure Blob/MinIO через S3-API в коде. Cloud-native, scales, ACL, lifecycle policies. (2) Если block storage необходим — StatefulSet с PVC per replica (отдельные данные per pod) или ReadWriteMany PV (NFS, CephFS) для shared volume. NOT acceptable: emptyDir (теряется), hostPath (привязка к ноде, security risk)" },
+        { "id": "c", "text": "Factor I (Codebase)" },
+        { "id": "d", "text": "Factor V (Build/release/run)" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Stateless processes — фундаментальный принцип cloud-native. Контейнер должен быть disposable, любые данные в filesystem — эфемерные. Любое persistent state outside container: object storage (предпочтительно для files), DB (для structured data), Redis (cache), message broker (queues). Object storage особенно подходит для user files: cheap, durable, infinite scale, accessible from anywhere, ACL/encryption built-in. ReadWriteMany PV (NFS) — рабочее решение, но дорогое, ограниченные performance, complexity. StatefulSet — для приложений, требующих stable network identity и dedicated storage per replica (DB, message brokers).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m19-exam-q5",
+      "type": "multiple-choice",
+      "question": "gRPC server с bidirectional streams живущими ~30 минут. PDB защищает 80% Available. terminationGracePeriodSeconds=30. Что нужно изменить для zero-downtime rolling update?",
+      "options": [
+        { "id": "a", "text": "Ничего, должно работать" },
+        { "id": "b", "text": "Многоуровневые изменения: (1) terminationGracePeriodSeconds: 1800+ (30 min покрывает typical stream). (2) В app SIGTERM handler вызвать grpcServer.GracefulStop() — перестаёт accept new RPCs, шлёт GOAWAY всем connected клиентам (HTTP/2 graceful disconnect signal), ждёт active RPCs. (3) preStop sleep 10s для kube-proxy. (4) Клиенты должны handle GOAWAY — reconnect на новый Pod через DNS/service mesh. (5) maxUnavailable=0 чтобы capacity не падала. (6) Service mesh (Istio sidecar) упрощает GOAWAY handling централизованно. Default 30s SIGKILL прибьёт streams в середине — не zero-downtime" },
+        { "id": "c", "text": "Использовать Recreate strategy" },
+        { "id": "d", "text": "Только UDP" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Long-lived connections — отдельная категория graceful shutdown. Стандартный HTTP может close connection быстро через Connection: close. gRPC streams могут жить минуты/часы, в середине server shutdown — клиент в активном bidirectional stream. GOAWAY (HTTP/2 frame) — мягкий disconnect signal, клиент должен finalize current stream и reconnect новым session. Без GOAWAY: client получает RST после grace period, повторные popытки — application layer ошибки. Service mesh (Istio, Linkerd) добавляет abstraction: sidecar proxies handle protocol details (gRPC, HTTP/2), сообщает control plane про shutdown, координирует draining централизованно. Без mesh — app сама должна реализовать GOAWAY logic.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-exam-q6",
+      "type": "multiple-choice",
+      "question": "PodDisruptionBudget minAvailable=80% для Deployment replicas=10. Происходит kernel panic на ноде с 4 Pods. Сколько Pods исчезает и помогает ли PDB?",
+      "options": [
+        { "id": "a", "text": "PDB защищает, исчезает 0 Pods" },
+        { "id": "b", "text": "Исчезает 4 Pods немедленно. Available падает до 6 (<80% threshold). PDB НЕ помогает — это involuntary disruption (kernel panic, hardware failure, network partition). PDB защищает ТОЛЬКО от voluntary disruptions (kubectl drain, eviction по priority, autoscaler scale-down) через Eviction API. Kernel panic — Pod просто исчезает мгновенно, не через API. Защита от involuntary: (1) Pod anti-affinity / topology spread constraints чтобы Pods не на одной ноде. (2) Multi-zone deployment (topologyKey: topology.kubernetes.io/zone). (3) Multiple replicas с buffer. PDB и anti-affinity — complement: PDB для planned operations, anti-affinity для resilience" },
+        { "id": "c", "text": "Исчезает 1 Pod, остальные мигрируют" },
+        { "id": "d", "text": "Kubernetes restart-ит ноду автоматически" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Critical distinction между voluntary и involuntary disruptions. Voluntary — initiated и controllable: drain, eviction, autoscaler. Eviction API check PDB перед каждой evict. Involuntary — никакого API: node crash, OOMKill, network partition, kernel panic. Pod просто исчезает из etcd (after node-controller notices node Lost). PDB ничего не может сделать — нет API request чтобы проверить. Для resilience против involuntary: spread Pods через topology — Pod anti-affinity (preferred/required) или topologySpreadConstraints (более modern). Pods на разных нодах/zones/regions. Multi-zone clusters обязательны для serious production. PDB и topology — обе нужны, разные защиты.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-exam-q7",
+      "type": "multiple-choice",
+      "question": "Какое утверждение про observability в K8s НАИБОЛЕЕ верное?",
+      "options": [
+        { "id": "a", "text": "kubectl logs и kubectl top достаточно для production observability" },
+        { "id": "b", "text": "Production требует centralized stack three pillars: Logs (Fluent Bit DaemonSet → Loki/Elasticsearch), Metrics (Prometheus + kube-state-metrics + node-exporter + cAdvisor + app /metrics), Traces (OpenTelemetry SDK → collector → Jaeger/Tempo). Корреляция между pillars через trace_id — критична для эффективного debugging. App MUST: structured JSON logs, expose /metrics endpoint, instrument с OpenTelemetry, propagate trace_id через HTTP/gRPC headers (W3C traceparent), включать trace_id в каждый log line. kubectl logs/top — это для interactive debugging, не для production observability" },
+        { "id": "c", "text": "Только Prometheus нужен" },
+        { "id": "d", "text": "Observability — это только про logs" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl logs — это ad-hoc inspection одного Pod. Не scales для 1000+ Pods, нет search, нет retention после Pod deletion, нет cross-pod correlation. kubectl top — single-point snapshot, нет истории. Production требует distributed stack с long-term retention, query language, correlation. Three pillars каждый отвечает на свой класс вопросов. App-level requirements критичны: structured logging mandatory (текстовые logs не parseable), /metrics endpoint mandatory (приложение должно exposing key business + technical metrics), OpenTelemetry instrumentation mandatory (трассировка через distributed system), trace_id propagation в headers, trace_id в logs.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m19-exam-q8",
+      "type": "multiple-choice",
+      "question": "Зачем нужна structured logging (JSON) в production K8s, и почему просто print/log с text format создаёт problems?",
+      "options": [
+        { "id": "a", "text": "JSON просто красивее выглядит" },
+        { "id": "b", "text": "Centralized log storage (Loki, Elasticsearch, CloudWatch Logs) парсит каждую log line. Текст '[INFO] User 42 requested /api/users in 150ms' требует regex для extraction полей и regex-парсинг ненадёжен, медленный, scales плохо. JSON {'level':'info','msg':'request','user_id':42,'url':'/api/users','duration_ms':150} парсится trivially, каждое поле становится indexed/queryable. Use cases: фильтр user_id=42 (find all requests by user), duration_ms>1000 (slow queries), агрегации по url. Critical для distributed apps — корреляция через trace_id requires JSON. Libraries: structlog (Python), zap (Go), pino (Node.js), slog (Go std 1.21+)" },
+        { "id": "c", "text": "JSON быстрее для CPU" },
+        { "id": "d", "text": "Это требование Linux kernel" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Structured logging — фундаментальное требование production observability в распределённых системах. При 1000 Pods × 100 log lines/sec = 100k lines/sec — regex-парсинг текстовых логов overhead значительный, и regex fragile (формат логов меняется со временем). JSON — schema explicit, каждое поле separately stored и indexed. Logging libraries для производительности: zap/zerolog (Go) faster than std log, structlog (Python) более выразительный чем std logging. Modern Go std slog (1.21+) — встроенная structured logging. Также важно: include trace_id в каждый log line — это enables correlation между logs и distributed traces. Без trace_id propagation observability incomplete.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m19-exam-q9",
+      "type": "multiple-choice",
+      "question": "Production app uses Vault для secret management. Какой паттерн обеспечивает максимальную security?",
+      "options": [
+        { "id": "a", "text": "ESO refreshes K8s Secret каждый час, app envFrom" },
+        { "id": "b", "text": "Vault dynamic secrets + ServiceAccount token authentication. App authenticates в Vault через projected ServiceAccount token (audience='vault', expiration 1h). Vault выдаёт SHORT-LIVED unique credentials (например для Postgres — генерирует unique user через CREATE USER, TTL=1h). Никаких static secrets вообще. App периодически refresh creds. Преимущества: (1) Compromise blast radius = TTL (1h max). (2) Exact attribution в audit log (каждый lease per Pod). (3) Никакого rotation problem — credentials по definition short-lived. (4) Compromise одного Pod не affects других — у каждого свои creds. Это gold standard production secret management. Аналог в AWS — IRSA с STS temporary credentials" },
+        { "id": "c", "text": "Сохранить password в ConfigMap" },
+        { "id": "d", "text": "Hardcode password в Docker image" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Static credentials (даже rotated через ESO) — это base level security. Compromise где-то → exposure до next rotation cycle (часто месяцы). Dynamic secrets устраняют это — каждый credential по definition ephemeral. Vault integrates с DB engines: создаёт unique user с right permissions, через TTL revoke (DROP USER). App requests новый credential от Vault каждый период. ServiceAccount token authentication: K8s projected token с audience-bound JWT, Vault validates token и issues credentials. Это connects K8s identity к external resources без shared secrets. Концептуально аналог: AWS IAM Roles for Service Accounts (IRSA) использует ServiceAccount token чтобы AssumeRole в AWS STS, получает temporary credentials. GCP Workload Identity — похоже.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m19-exam-q10",
+      "type": "multiple-choice",
+      "question": "Production-grade zero-downtime rolling update требует НЕСКОЛЬКО синхронизированных компонентов. Какой checklist полный?",
+      "options": [
+        { "id": "a", "text": "Только readinessProbe нужен" },
+        { "id": "b", "text": "Семь синхронизированных компонентов: (1) readinessProbe — Pod не получает трафик до готовности. (2) preStop hook со sleep 5-10s — race condition с kube-proxy. (3) terminationGracePeriodSeconds adequate (типично 30-60s) — бюджет на graceful shutdown. (4) SIGTERM handler в app — реальная graceful shutdown logic. (5) minReadySeconds 15-30s — страховка от Pods становящихся Ready но сразу падающих. (6) RollingUpdate strategy с maxUnavailable=0, maxSurge>0 — никогда не теряем Available. (7) PodDisruptionBudget — защита от parallel voluntary disruptions (drain, autoscaler). Пропуск любого из 7 — клиенты могут получить 5xx. Это system property — не один trick. Также: PID 1 problem (exec-form ENTRYPOINT), external LB coordination, structured logging для observability rollout-а" },
+        { "id": "c", "text": "Просто increase replicas" },
+        { "id": "d", "text": "Использовать blue-green вместо rolling" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Zero-downtime — это не feature которую включаешь, а system property из правильно настроенных компонентов. Каждый из 7 пунктов защищает от specific failure mode: readinessProbe от 'Pod в трафике до готовности', preStop от race с kube-proxy, terminationGracePeriodSeconds от 'app в середине shutdown SIGKILLed', SIGTERM handler от 'app не знает о shutdown', minReadySeconds от 'Pod marked Ready и сразу падает', maxUnavailable=0 от 'capacity drop during update', PDB от 'parallel evictions во время rolling'. Дополнительные production considerations: PID 1 problem в Dockerfile, external LB TTL coordination, structured logging для observability. Production engineer должен mental model всего pipeline, чтобы знать куда добавить mitigation при появлении новой failure mode.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

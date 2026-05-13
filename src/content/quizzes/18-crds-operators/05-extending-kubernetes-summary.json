@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "18-crds-operators/05-extending-kubernetes-summary",
+  "moduleId": "18-crds-operators",
+  "_meta": {
+    "idPrefix": "k8s-m18-05",
+    "description": "Use IDs: k8s-m18-05-q1, k8s-m18-05-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m18-05-q1",
+      "type": "multiple-choice",
+      "question": "Команда планирует deploy ML workflow платформы в K8s: declarative описание training jobs, inference deployments, model versions. Какой extension механизм подходит лучше всего?",
+      "options": [
+        { "id": "a", "text": "Aggregated API server — нужен для всех ML use cases" },
+        { "id": "b", "text": "CRD + Operator. Создать CRDs: TrainingJob, InferenceDeployment, Model. Operator watches их и создаёт нужные built-in ресурсы (Job/Deployment с GPU requests, Services, HPA). Это classic pattern: KubeRay, Kubeflow Training Operator, Seldon Core — все так устроены" },
+        { "id": "c", "text": "Mutating admission webhook для каждого Pod" },
+        { "id": "d", "text": "CRI plugin для специального container runtime" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это классический use case для operator pattern. Declarative state (training config, model config) хорошо помещается в etcd через CRD. Logic 'как развернуть training' — encapsulated в controller. Все примеры в индустрии (Kubeflow, KubeRay, Seldon) используют именно этот подход. AAS не нужен — нет специальных storage requirements. Admission webhook не подходит — это не one-time validation, а постоянная reconciliation. CRI plugin — это infrastructure layer, никак не связано с ML workflow. Эвристика: 'хочу управлять stateful приложением декларативно' = Operator.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-05-q2",
+      "type": "multiple-choice",
+      "question": "kubectl apply Deployment возвращает 'Error from server: admission webhook \"policy.kyverno.io\" denied the request: require-cost-center'. Что это и как исправить?",
+      "options": [
+        { "id": "a", "text": "Kubernetes сломан, нужна перезагрузка кластера" },
+        { "id": "b", "text": "Kyverno (admission webhook policy engine) применил policy 'require-cost-center', которая требует label cost-center в Deployments. Добавить metadata.labels.cost-center: '<my-team>' и spec.template.metadata.labels.cost-center: '<my-team>'. Проверить полное правило: kubectl get clusterpolicy require-cost-center -o yaml" },
+        { "id": "c", "text": "Это RBAC error, нужно добавить ClusterRole" },
+        { "id": "d", "text": "Webhook upgrade required" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это policy-driven enforcement через Kyverno (или OPA Gatekeeper, или ValidatingAdmissionPolicy — синтаксис ошибки похожий). Сообщение указывает: webhook policy.kyverno.io denied request, имя rule = require-cost-center. Fix: (1) Найти policy: kubectl get clusterpolicy require-cost-center -o yaml — видно требование. (2) Добавить нужный label в Deployment manifest. (3) Применить заново. Это RPM (resource policy management) — нормальная практика production-кластера для cost attribution, compliance, security. Если policy кажется неправильной — обращаться к platform-team, который ставил Kyverno. На CKAD типичная задача: уметь читать такие ошибки и понимать, что это admission блок, не RBAC.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-05-q3",
+      "type": "true-false",
+      "question": "kubectl api-resources показывает только built-in resources, для CRDs нужна отдельная команда kubectl get crd.",
+      "correctAnswer": false,
+      "explanation": "kubectl api-resources показывает ВСЕ resources: built-in (apiGroups: '', apps, batch, networking.k8s.io и т.д.) + CRDs (свои apiGroups: cert-manager.io, monitoring.coreos.com, argoproj.io) + aggregated APIs (metrics.k8s.io). Это единый discovery endpoint. CRDs показываются вместе со всеми — отличить можно только по apiGroup (которая обычно содержит vendor domain). kubectl get crd — это specific фильтр на ресурс CustomResourceDefinition (метаобъект, который РЕГИСТРИРУЕТ CRD), не на сами CR. Для list всех resources используется api-resources; для list metadata-объектов CRD — kubectl get crd. Аналогично kubectl api-resources --api-group=<group> фильтрует по group, удобно для discovery 'что у меня от cert-manager'.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-05-q4",
+      "type": "multiple-choice",
+      "question": "Какой из следующих НЕ является механизмом расширения Kubernetes?",
+      "options": [
+        { "id": "a", "text": "CRD (CustomResourceDefinition)" },
+        { "id": "b", "text": "Aggregated API server (APIService)" },
+        { "id": "c", "text": "Mutating / Validating admission webhook" },
+        { "id": "d", "text": "kubectl plugins (kubectl-something в PATH)" }
+      ],
+      "correctAnswer": "d",
+      "explanation": "kubectl plugins — это extension механизм CLIENT (kubectl), не Kubernetes server. Любой бинарник kubectl-<name> в PATH вызывается как kubectl <name>. Это удобно для расширения CLI workflow (e.g. kubectl-tree, kubectl-neat, kubectl-trace, kubectl-debug-pod), но никак не extending API server. Kubernetes ничего не знает о plugins — это чисто client feature. Остальные — это server-side extensions: CRD расширяет API, AAS добавляет API server, admission webhooks меняют request lifecycle. Также server-side: authentication/authorization webhooks, CSI/CNI/CRI plugins, Device plugins. Различие важно: client extensions меняют user experience, server extensions меняют поведение кластера.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-05-q5",
+      "type": "multiple-choice",
+      "question": "Команда добавляет в кластер 5 различных операторов (cert-manager, Prometheus Operator, ArgoCD, External Secrets, KEDA). Что критично для безопасной co-existence этих компонентов?",
+      "options": [
+        { "id": "a", "text": "Один общий ServiceAccount для всех операторов" },
+        { "id": "b", "text": "Изоляция: каждый operator в своём namespace со своим ServiceAccount/ClusterRole. Уникальные API group names CRDs (нет конфликтов). Admission webhooks с явным namespaceSelector (не блокируют system namespaces). Resource limits на operator Pods (чтобы один не убил другие через memory pressure). Подходящие PodDisruptionBudgets для HA. Это standard hygiene для production K8s" },
+        { "id": "c", "text": "Запустить их все в default namespace для простоты" },
+        { "id": "d", "text": "Использовать только один operator, чтобы избежать конфликтов" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Операторы — это полноценные применения с правами на кластер. Без изоляции легко получить cascading failures. Best practices: (1) Каждый operator в namespace <operator>-system (cert-manager, argocd, monitoring), с unique SA/Role. (2) CRDs имеют уникальные groups (cert-manager.io, argoproj.io, external-secrets.io) — это enforced apiserver, дубликаты не пройдут. (3) Webhooks с тщательным namespaceSelector — НЕ блокировать kube-system, не блокировать namespaces других операторов (иначе cycle: cert-manager webhook требует cert-manager working, который требует webhook working). (4) Resource limits — operator с memory leak не должен убить ноду. (5) PodDisruptionBudget — operators критичны, не должны эвикуироваться все одновременно при drain ноды. (6) Pin versions через GitOps — accidental upgrade сломанной версии = outage.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "13-resource-management/03-limitrange",
+  "moduleId": "13-resource-management",
+  "_meta": {
+    "idPrefix": "k8s-m13-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m13-03-q1",
+      "type": "multiple-choice",
+      "question": "В namespace создан LimitRange с defaultRequest cpu=100m memory=128Mi и default cpu=500m memory=256Mi. Pod создан без resources блока. Что получит container?",
+      "options": [
+        {
+          "id": "a",
+          "text": "BestEffort без resources."
+        },
+        {
+          "id": "b",
+          "text": "requests cpu=100m memory=128Mi, limits cpu=500m memory=256Mi — LimitRanger подставит дефолты через mutating admission."
+        },
+        {
+          "id": "c",
+          "text": "Только requests, limits не подставится."
+        },
+        {
+          "id": "d",
+          "text": "Pod будет rejected."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "LimitRanger — mutating admission controller. Когда в container нет requests/limits для конкретного ресурса, он подставляет дефолты из LimitRange. После admission Pod spec уже содержит requests и limits — это видно через kubectl get pod -o yaml.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-03-q2",
+      "type": "multiple-choice",
+      "question": "В LimitRange задан max memory 1Gi (type: Container). Pod создаётся с limits.memory=2Gi. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod создастся, limit будет уменьшен до 1Gi."
+        },
+        {
+          "id": "b",
+          "text": "Pod создастся, LimitRange игнорируется."
+        },
+        {
+          "id": "c",
+          "text": "Admission rejected с сообщением 'maximum memory usage per Container is 1Gi, but limit is 2Gi'. Pod не создаётся."
+        },
+        {
+          "id": "d",
+          "text": "Pod создастся с warning."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "min/max в LimitRange — hard constraint, проверяется на validating этапе admission. При превышении Pod отвергается. Это не предупреждение, а блокировка создания в etcd. Применяется и к requests, и к limits в одних и тех же ключах.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-03-q3",
+      "type": "true-false",
+      "question": "Создание LimitRange задним числом применит defaults к уже существующим Pods в namespace.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "LimitRanger — admission controller, работает только при CREATE через apiserver. Existing Pods хранятся в etcd с тем spec, что был при их создании. Чтобы дефолты подтянулись — нужно пересоздать Pods (rollout restart deployment, delete+apply, и т.п.). LimitRange задним числом ничего не меняет.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-03-q4",
+      "type": "multiple-choice",
+      "question": "Зачем maxLimitRequestRatio в LimitRange?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Округлять requests и limits."
+        },
+        {
+          "id": "b",
+          "text": "Не давать командам задавать огромный разрыв между request и limit (например, request 10m / limit 10000m), чтобы Pod не получил место через минимальный request, а потом не съел всё через большой limit."
+        },
+        {
+          "id": "c",
+          "text": "Округлять до целых ядер."
+        },
+        {
+          "id": "d",
+          "text": "Это deprecated поле."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "maxLimitRequestRatio = limit / request <= ratio. Защищает от 'обмана scheduler' через маленький request и большой limit. С request 100m и ratio 4 — limit максимум 400m. Без этого rule scheduler легко переподписывает node, а на пиковой нагрузке node под pressure.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-03-q5",
+      "type": "multiple-choice",
+      "question": "LimitRange type: PersistentVolumeClaim с max storage=100Gi. PVC создаётся с requests.storage=200Gi. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "PVC создастся с 100Gi (уменьшится)."
+        },
+        {
+          "id": "b",
+          "text": "Admission rejected — PVC не создаётся."
+        },
+        {
+          "id": "c",
+          "text": "PVC создастся, max игнорируется для PVC."
+        },
+        {
+          "id": "d",
+          "text": "PVC застрянет в Pending."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "LimitRange работает не только с Container и Pod, но и с PersistentVolumeClaim. type: PersistentVolumeClaim позволяет задать min/max для requests.storage. PVC, нарушающий границы, отвергается admission. Это удобно для cost-control: запретить случайные многотерабайтные PVC от dev команд.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

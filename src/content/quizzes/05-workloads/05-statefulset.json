@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "05-workloads/05-statefulset",
+  "moduleId": "05-workloads",
+  "_meta": {
+    "idPrefix": "k8s-m05-05",
+    "description": "Use IDs: k8s-m05-05-q1, k8s-m05-05-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m05-05-q1",
+      "type": "multiple-choice",
+      "question": "Чем имена Pods в StatefulSet отличаются от Deployment, и почему это важно для stateful applications?",
+      "options": [
+        { "id": "a", "text": "В StatefulSet имена случайные с длинным суффиксом, в Deployment — короткие, без суффикса" },
+        { "id": "b", "text": "В StatefulSet имена строго упорядочены по индексу (postgres-0, postgres-1, postgres-2 — стабильные при пересоздании), в Deployment — random suffix (web-7d4b9f-abc12, при пересоздании имя меняется); stable identity нужна потому что другие узлы кластера ссылаются на конкретные replicas по DNS-имени (например primary→replica replication)" },
+        { "id": "c", "text": "В обоих случаях имена идентичны по схеме, но в StatefulSet они хранятся в etcd под другим префиксом" },
+        { "id": "d", "text": "В StatefulSet можно задать имена вручную, в Deployment — нет" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это фундаментальная разница: stateful systems часто хранят identity на disk (myid у Zookeeper, broker.id у Kafka, member ID у etcd) и используют DNS-имена соседей для repaltication и cluster membership. Если бы имя менялось при пересоздании Pod-а — отношения в кластере ломались бы (replica продолжала бы пытаться подключиться к старому имени). StatefulSet даёт stable identity: postgres-0 всегда называется postgres-0, какие бы пересоздания ни происходили. Этот же индекс используется в DNS (postgres-0.postgres-headless.<ns>.svc.cluster.local) и в имени PVC (data-postgres-0). Deployment не даёт таких гарантий и не предназначен для workloads с identity.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-05-q2",
+      "type": "multiple-choice",
+      "question": "Зачем StatefulSet требует headless Service (clusterIP: None) в spec.serviceName?",
+      "options": [
+        { "id": "a", "text": "Чтобы скрыть Service от kubectl get svc — это требование security baseline" },
+        { "id": "b", "text": "Headless Service не делает load balancing — он создаёт DNS A-record на КАЖДЫЙ Pod (pod-name.service-name.namespace.svc); это даёт stable DNS для каждой replica, необходимый для primary→replica replication и cluster discovery" },
+        { "id": "c", "text": "Headless Service — это синтаксический requirement; функционально можно использовать любой Service" },
+        { "id": "d", "text": "Headless Service нужен для health checking; обычный Service не умеет проверять stateful workloads" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Обычный Service (с ClusterIP) делает load balancing: один virtual IP резолвится в случайный backend Pod. Это противоположно тому, что нужно для stateful workloads, где мы хотим обратиться к КОНКРЕТНОЙ replica. Headless Service (clusterIP: None) не создаёт virtual IP — вместо этого DNS выдаёт A-record на каждый Pod из endpoints. Доступ через pod-name.service-name.namespace.svc.cluster.local. Так PostgreSQL primary знает имена своих replicas (postgres-1.postgres-headless, postgres-2.postgres-headless) и настраивает на них streaming replication. При пересоздании Pod-а DNS-запись обновится с новым IP — имя остаётся тем же.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-05-q3",
+      "type": "true-false",
+      "question": "При удалении StatefulSet через kubectl delete sts <name> все его PVC автоматически удаляются (cascade delete), как и Pods.",
+      "correctAnswer": false,
+      "explanation": "По умолчанию PVC, созданные из volumeClaimTemplates, НЕ удаляются при удалении StatefulSet. Это намеренный design choice для защиты данных: на этих PVC лежат критичные персистентные данные (БД, log segments, raft journal), и каскадное удаление при ошибке оператора привело бы к потере данных. Pods удаляются (это обычное cascade по ownerReferences), но PVC остаются жить и могут быть переподключены при пересоздании StatefulSet с тем же именем. Чтобы удалить и PVC, нужно явно: kubectl delete pvc -l app=<label>. С v1.27 GA есть spec.persistentVolumeClaimRetentionPolicy с полями whenDeleted/whenScaled — можно задать Delete для test-окружений.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-05-q4",
+      "type": "multiple-choice",
+      "question": "Что значит podManagementPolicy: Parallel в StatefulSet?",
+      "options": [
+        { "id": "a", "text": "Pods создаются параллельно на нескольких нодах (вместо одной)" },
+        { "id": "b", "text": "Pods создаются и удаляются одновременно (отключение ordered start/stop); полезно когда workload не требует bootstrap sequence — например, sharded БД, где каждая нода независима" },
+        { "id": "c", "text": "Pods могут принимать параллельные подключения" },
+        { "id": "d", "text": "Это режим только для replication — Pods реплицируются параллельно с primary" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "По умолчанию StatefulSet использует podManagementPolicy: OrderedReady — Pods создаются строго последовательно (0 → ждать ready → 1 → ждать ready → 2), удаляются в обратном порядке. Это критично для кластеров с bootstrap sequence (etcd, Zookeeper — где первая нода seed, остальные подключаются к ней). Но для workloads, где Pods независимы (sharded БД без peering, in-memory stores), ordered start медленный и не нужен. podManagementPolicy: Parallel говорит controller-у создавать/удалять Pods одновременно, что значительно ускоряет bootstrap и scale. ВАЖНО: эта политика не влияет на updateStrategy — там Pods всё равно обновляются по одному (по индексу в обратном порядке).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-05-q5",
+      "type": "multiple-choice",
+      "question": "StatefulSet rolling update с partition: 2 (при replicas=4). Какие Pods будут обновлены?",
+      "options": [
+        { "id": "a", "text": "Только первые 2 Pods (ordinal 0 и 1)" },
+        { "id": "b", "text": "Все Pods кроме первых 2 (то есть ordinal 2 и 3)" },
+        { "id": "c", "text": "Будут обновлены все 4 Pods, но через 2 одновременных батча" },
+        { "id": "d", "text": "Обновятся только Pods с ordinal равным 2" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "partition — это canary mechanism в StatefulSet. Controller обновляет ТОЛЬКО Pods с ordinal >= partition. При partition=2 и replicas=4 обновляются postgres-2 и postgres-3 (новый template). Pods postgres-0 и postgres-1 остаются на старом template. Это даёт control: можно выкатить новую версию на 'periphery' replicas, понаблюдать за метриками, потом снизить partition до 1 (обновится postgres-1), потом до 0 (обновится primary postgres-0). Если что-то пошло не так — поднять partition обратно и rollback. Обновление идёт В ОБРАТНОМ ПОРЯДКЕ (от высоких ordinal к низким), что соответствует логике 'primary обновляется последним'.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+---
+title: "kubectl top и Metrics API"
+description: "metrics-server, Metrics API, cgroup-источники данных. kubectl top pod/nodes. Лимиты vs Prometheus stack: что делать когда нужна история, network, disk I/O. HPA как потребитель метрик."
+order: 5
+difficulty: "intermediate"
+estimatedTime: 20
+topics: ["metrics-server", "kubectl top", "Metrics API", "cAdvisor", "cgroup", "Prometheus", "kube-state-metrics", "HPA"]
+---
+
+# kubectl top и Metrics API
+
+`kubectl top pod` и `kubectl top nodes` — это окно в текущее ресурсопотребление кластера. За простой командой скрывается полноценный API (`metrics.k8s.io`), отдельный addon (metrics-server), и сложная цепочка: cgroup → cAdvisor → kubelet → metrics-server → apiserver. Понимая эту цепочку, ясно, почему `top` показывает только текущий момент и почему он не работает «из коробки» на kind / minikube.
+
+---
+
+## Что показывает `kubectl top`
+
+```bash
+# Использование Pods
+kubectl top pod
+kubectl top pod -n production
+kubectl top pod -A                      # все namespaces
+kubectl top pod --containers            # per-container, не агрегат на Pod
+kubectl top pod -l app=web
+kubectl top pod --sort-by=cpu
+kubectl top pod --sort-by=memory
+
+# Использование Nodes
+kubectl top nodes
+kubectl top nodes --sort-by=cpu
+
+# Pretty output
+kubectl top pod --no-headers
+```
+
+Вывод:
+
+```text
+NAME             CPU(cores)   MEMORY(bytes)
+web-7d4f-abc12   125m         234Mi
+web-7d4f-def34   89m          198Mi
+api-6b8c-ghi56   450m         512Mi
+```
+
+Это **CPU usage в millicores** и **memory usage в bytes** (с суффиксом Mi/Gi). Числа — **текущие** (на момент последней scrape, обычно меньше 15 секунд назад).
+
+---
+
+## metrics-server: addon, который собирает данные
+
+metrics-server — это не часть «дефолтного» Kubernetes. Это отдельный addon (Deployment в namespace `kube-system`). Его задачи:
+
+1. **Скрейпить** kubelet API `/metrics/resource` на каждой ноде каждые 15 секунд.
+2. **Хранить** последние значения **в памяти** (RAM, не etcd, не persistent).
+3. **Экспонировать** через **Metrics API** (`metrics.k8s.io/v1beta1`) — это API extension через **APIService**.
+
+```bash
+# Проверить, установлен ли metrics-server
+kubectl get apiservice v1beta1.metrics.k8s.io
+# Если NAMESPACE=kube-system и AVAILABLE=True — metrics-server работает
+
+# Посмотреть raw данные Metrics API
+kubectl get --raw "/apis/metrics.k8s.io/v1beta1/pods" | jq
+kubectl get --raw "/apis/metrics.k8s.io/v1beta1/nodes" | jq
+```
+
+<Callout type="warning">
+На **kind / minikube / k3s** metrics-server по умолчанию **не установлен**. `kubectl top` упадёт с `error: Metrics API not available`. Решение: установить отдельно (`kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml`). На kind часто требуется флаг `--kubelet-insecure-tls` в args metrics-server-а.
+</Callout>
+
+---
+
+## Откуда метрики приходят: cgroup → cAdvisor → kubelet
+
+<DiagramContainer title="Цепочка от cgroup до kubectl top" color="violet">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="cgroup v2" tooltip="Контейнерные процессы запущены внутри cgroup в иерархии /sys/fs/cgroup/.../<pod>/<container>. Kernel автоматически собирает CPU/memory/io counters: cpu.stat, memory.current, memory.peak, io.stat.">
+        kernel: cpu.stat, memory.current
+      </DataBox>
+      <DataBox label="cAdvisor (in kubelet)" tooltip="С v1.21+ cAdvisor встроен в kubelet (раньше — отдельный daemon). Читает cgroup на каждой ноде, агрегирует per-container, per-pod, per-node. Запоминает delta для CPU rate.">
+        читает cgroup
+      </DataBox>
+      <DataBox label="kubelet API" tooltip="HTTPS endpoint на :10250. /metrics/resource — Prometheus-format, для metrics-server. /metrics/cadvisor — детальный cAdvisor format, для Prometheus. /stats/summary — JSON для legacy.">
+        /metrics/resource
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="metrics-server" tooltip="Deployment в kube-system. Каждые 15s scrape /metrics/resource на каждой ноде через TLS. Аккумулирует в memory. Только последние ~30s данных — НИКАКОЙ ИСТОРИИ.">
+        scrape каждые 15s
+      </DataBox>
+      <DataBox label="kube-apiserver" tooltip="APIService v1beta1.metrics.k8s.io делегирует на Service metrics-server. Когда клиент делает GET /apis/metrics.k8s.io/v1beta1/pods, apiserver проксирует на metrics-server Pod.">
+        APIService delegation
+      </DataBox>
+      <DataBox label="kubectl top" tooltip="GET /apis/metrics.k8s.io/v1beta1/pods. Получает текущие значения из metrics-server. Это снимок: нельзя получить 'top за последний час' — только last point.">
+        kubectl top pod
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## Ключевые лимиты metrics-server
+
+- **Только текущее значение**, не история. Нельзя сделать «top за последний час» или «график CPU за день» — для этого нужен Prometheus.
+- **Только CPU и memory**. Никаких network, disk I/O, file descriptor counts, custom application metrics.
+- **In-memory storage**. Если metrics-server рестартует — данные пропадают, восстановление займёт 15 секунд (один scrape cycle).
+- **Latency ~15-30 секунд**. Если процесс вырос за 5 секунд — `kubectl top` это не увидит, пока не пройдёт scrape.
+
+Это **намеренный design**: metrics-server должен быть lightweight и существовать для двух вещей — `kubectl top` и **HorizontalPodAutoscaler**. Для всего остального — Prometheus.
+
+---
+
+## Prometheus stack для production
+
+Полноценный мониторинг — **kube-prometheus-stack** (Helm chart):
+
+- **Prometheus** — TSDB, scrape Prometheus-endpoints всего кластера, хранит metrics с retention 15 дней по умолчанию.
+- **Grafana** — UI для запросов и дашбордов.
+- **AlertManager** — обработка алертов.
+- **node-exporter** — DaemonSet, экспонирует metrics ноды (disk, network, FS).
+- **kube-state-metrics** — Deployment, экспонирует metrics ОБЪЕКТОВ Kubernetes.
+
+<Callout type="note">
+**node-exporter** ≠ **kube-state-metrics** — это разные вещи. node-exporter — usage ресурсов ноды (CPU, mem, disk, network). kube-state-metrics — состояние K8s-объектов (количество Pods в Pending, Replicas Deployment, рестарты container-ов). Оба обычно ставят вместе.
+</Callout>
+
+### kube-state-metrics: метрики объектов
+
+Экспонирует state K8s objects как Prometheus metrics:
+
+```text
+kube_pod_status_phase{namespace="default", pod="web-1", phase="Running"} 1
+kube_pod_container_status_restarts_total{pod="web-1", container="app"} 7
+kube_deployment_status_replicas_available{deployment="web"} 3
+kube_deployment_status_replicas_unavailable{deployment="web"} 1
+kube_node_status_condition{node="worker-1", condition="Ready", status="true"} 1
+```
+
+Это **не** resource usage — это **состояние** объектов. Используется для алертов типа «есть Pod, который рестартует >5 раз», «Deployment availability < 100%».
+
+---
+
+## HPA: автоматическое масштабирование на основе метрик
+
+`HorizontalPodAutoscaler` — это потребитель metrics-server (и не только):
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70    # target 70% от cpu requests
+```
+
+HPA controller (внутри kube-controller-manager) каждые **15 секунд** опрашивает Metrics API, считает avg CPU% по всем Pods Deployment-а, и подгоняет replicas: формула `desiredReplicas = currentReplicas * (currentMetric / target)`.
+
+- **Resource metrics** (CPU, memory) — через metrics-server.
+- **Custom metrics** (app-level, например queue depth) — через `custom.metrics.k8s.io` API, который реализует Prometheus Adapter.
+- **External metrics** (SQS queue length, Pub/Sub) — через `external.metrics.k8s.io`, для KEDA, Stackdriver-adapter.
+
+<Callout type="tip">
+Для CKAD достаточно знать: HPA существует, использует metrics-server, требует CPU/memory `requests` в Pod spec (без requests нельзя считать utilization%). Глубокая настройка HPA — CKA/SRE scope.
+</Callout>
+
+---
+
+## CKAD scope: что знать
+
+- **`kubectl top`** — must-know.
+- **metrics-server** как addon, понимать что без него `top` не работает.
+- **HPA на CPU** — концептуально, что использует Metrics API.
+- **Prometheus / Grafana / kube-state-metrics** — общие представления.
+- **Глубокая настройка**, custom-metrics, alerting rules — CKA / SRE.
+
+---
+
+## Killer-моменты
+
+- **metrics-server — отдельный addon**. На kind / minikube / k3s нужно ставить руками. На managed K8s (EKS, GKE, AKS) обычно установлен по умолчанию.
+- **metrics-server показывает CURRENT** значения, никакой истории. Для истории — Prometheus.
+- **`/metrics/resource`** — endpoint kubelet-а для metrics-server (Prometheus format, последние значения). **`/metrics/cadvisor`** — полный cAdvisor для Prometheus.
+- **HPA на v2 API** требует CPU `requests` в Pod spec — utilization считается как % от requests, без requests нет базы.
+- **`kubectl top pod --containers`** — per-container, иначе агрегат Pod-а.
+- **`kubectl top` поддерживает только `--sort-by=cpu` или `memory`**, не custom fields.
+
+---
+
+<KnowledgeCheck
+  question="kubectl top pod возвращает 'error: Metrics API not available'. Что произошло и как чинить?"
+  answer="metrics-server не установлен или не работает. metrics-server — это addon, на kind/minikube/k3s по умолчанию его нет. Шаги: (1) kubectl get apiservice v1beta1.metrics.k8s.io — есть ли APIService и AVAILABLE=True. (2) Если нет — установить: kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml. (3) На kind часто нужен флаг --kubelet-insecure-tls в args Deployment-а metrics-server (kubelet-сертификаты self-signed). (4) Дать metrics-server 30 секунд на первый scrape — данные не появятся мгновенно."
+/>
+
+<KnowledgeCheck
+  question="Почему HPA нельзя настроить без CPU requests в Pod spec и что происходит, если попробовать?"
+  answer="HPA в режиме Utilization считает целевое использование как ПРОЦЕНТ от requests: avgCPU / cpuRequest * 100. Без cpuRequest база для процента отсутствует, расчёт невозможен. HPA controller пишет в status FailedGetResourceMetric / InvalidMetricSpec. Если очень нужно без requests — использовать absolute value (AverageValue) вместо Utilization: target.type=AverageValue, averageValue=500m. Но это редко правильное решение — лучше задать requests."
+/>
+
+<KnowledgeCheck
+  question="metrics-server показывает CPU usage 250m для Pod, но Prometheus говорит 300m. Кто прав и почему расхождение?"
+  answer="Оба правы, но смотрят на разные интервалы. metrics-server делает scrape каждые 15s и показывает последний snapshot — это инстант, который может быть низким, если процесс только что 'выдохнул'. Prometheus агрегирует за интервал (например, rate(container_cpu_usage_seconds_total[1m]) — avg за минуту). На burst-нагрузках значения расходятся. Для решения 'кто прав' — оба корректны для своей цели: metrics-server для HPA reactive scaling, Prometheus для аналитики и алертов. В production используют оба."
+/>
+
+<KnowledgeCheck
+  question="kubectl top показывает только CPU и memory. Как посмотреть network I/O и disk usage Pod-а?"
+  answer="Через Metrics API нельзя — он намеренно ограничен resource metrics (CPU/memory). Опции: (1) Прямо с ноды: nsenter в network namespace Pod-а и netstat / iftop. (2) cAdvisor через kubelet endpoint /metrics/cadvisor — там есть container_network_receive_bytes_total и container_fs_usage_bytes. (3) Prometheus + node-exporter (network/disk per node) + kubelet metrics scrape — Grafana дашборды показывают per-pod network. (4) Specialized: Cilium Hubble для networking, Pixie для full observability."
+/>

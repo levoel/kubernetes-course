@@ -1,0 +1,144 @@
+{
+  "lessonSlug": "18-crds-operators/_exam",
+  "moduleId": "18-crds-operators",
+  "_meta": {
+    "idPrefix": "k8s-m18-exam",
+    "description": "Module-wide exam: 10 hard questions covering all lessons. IDs: k8s-m18-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m18-exam-q1",
+      "type": "multiple-choice",
+      "question": "В кластере есть CRD certificates.cert-manager.io. Кто-то решил 'почистить' — kubectl delete crd certificates.cert-manager.io. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Только CRD удалится, все Certificate CR останутся" },
+        { "id": "b", "text": "Каскадно через garbage collector удалятся ВСЕ Certificate CR во ВСЕХ namespaces кластера. Все TLS Secrets, созданные cert-manager-ом, потеряют ownerReferences (или их не было — но Certificate-объект исчезает). Сертификаты в Ingress-ах перестанут renewаться. Это catastrophic data loss. Восстановление: переустановить CRD + cert-manager, переcreate Certificate CR (cert-manager выпустит новые сертификаты, но это minutes-hours процесс на Let's Encrypt rate limits)" },
+        { "id": "c", "text": "apiserver откажет — нельзя удалить CRD с существующими CR" },
+        { "id": "d", "text": "Удалится CRD и поднимется warning, CR останутся в etcd" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Удаление CRD — discovery + cascade: apiserver удаляет регистрацию kind, и garbage collector каскадно удаляет ВСЕ CR этого kind по всему кластеру. Это abrupt и destructive — нет confirm prompt, нет partial delete. ownerReferences child-объектов (TLS Secrets, owned by Certificate) могут привести к их удалению тоже, если cert-manager создаёт Secrets с ownerReferences (зависит от version). Prevention: (1) Never delete operator CRDs casually. (2) Audit RBAC — verb=delete на customresourcedefinitions должен быть только у cluster-admins. (3) Admission policy, запрещающая delete CRD без специального флага. (4) Backup etcd с rotation — последний resort для recovery. Это hard learning lesson: CRD — это infrastructure-level resource, не application data.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m18-exam-q2",
+      "type": "multiple-choice",
+      "question": "Различия между Operator pattern и обычным sidecar pattern — оба же работают рядом с приложением?",
+      "options": [
+        { "id": "a", "text": "Sidecar и operator — одно и то же" },
+        { "id": "b", "text": "Sidecar — это container внутри ТОГО ЖЕ Pod, работающий с одним конкретным instance app (логи, mTLS proxy, mesh proxy). Один sidecar = один Pod. Operator — это отдельный Deployment, который УПРАВЛЯЕТ множеством instances через CRD. Один operator управляет десятками/сотнями CR. Sidecar — runtime helper для Pod. Operator — control-plane controller для нового resource type. Совершенно разные roles" },
+        { "id": "c", "text": "Operator работает только в kube-system" },
+        { "id": "d", "text": "Sidecar требует CRD, operator — нет" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это два архитектурно разных pattern: (1) Sidecar — runtime augmentation одного Pod. Container в spec.containers рядом с main, разделяет networking/IPC/volumes. Делает helper-задачи: log shipping (Fluent Bit), service mesh (Envoy), authentication proxy (oauth2-proxy), secret reload (Vault Agent). Один Pod = один sidecar (или несколько). Lifecycle жёстко привязан к Pod. (2) Operator — control plane component. Отдельный Deployment в operator-namespace, watches CRs через API, реконсилирует. Управляет multiple instances (CR objects) одного типа. Operator + sidecar часто комбинируются: Istio operator управляет Pilot/Galley/Citadel, но при этом mutating webhook injectит Envoy sidecar в user Pods. Это два разных уровня в стеке.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-exam-q3",
+      "type": "multiple-choice",
+      "question": "Pod создаётся в namespace production. Validating admission webhook 'enforce-resources' проверяет наличие resource limits. Mutating admission webhook 'inject-sidecar' от Istio добавляет Envoy. Pod manifest изначально не имеет limits в Envoy container. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Webhook enforce-resources увидит uninited limits на Envoy и отвергнет создание" },
+        { "id": "b", "text": "Зависит от того, какой webhook добавил какие limits. Mutating admission запускается ПЕРЕД validating, то есть Envoy injectится первым. Если Istio mutating webhook добавляет sidecar С resource limits (типично 100m CPU, 128Mi memory) — validating проходит. Если Istio добавляет без limits — validating отвергает Pod. Это subtle bug, который ловится при upgrade Istio: новая версия не добавляет limits, и весь namespace внезапно перестаёт работать" },
+        { "id": "c", "text": "Кладёт race condition, и random ловит errors" },
+        { "id": "d", "text": "Admission webhooks не работают одновременно для одного Pod" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это иллюстрация важности порядка mutating → validating: mutating меняет, validating видит финальный результат. Istio mutating webhook добавляет Envoy container в Pod (вместе с initContainer istio-init, volumes). Если в его template есть resources.limits — финальный Pod imеет limits на ВСЕХ containers, и validating webhook проходит. Если по какой-то причине Envoy injectится без limits (config issue, version change), validating webhook отвергает весь Pod — пользователь видит загадочную ошибку 'Pod denied: container envoy missing limits', хотя его манифест не содержит этот container. Real-world debugging: kubectl --dry-run=server apply показывает финальный Pod ПОСЛЕ admission — можно увидеть, что injectится. Mitigation: всегда тестировать operator upgrade в staging до production.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m18-exam-q4",
+      "type": "multiple-choice",
+      "question": "К существующему CRD добавили новое required поле в schema (например, spec.budget стало required). Что произойдёт со старыми CR без этого поля?",
+      "options": [
+        { "id": "a", "text": "Старые CR автоматически удалятся" },
+        { "id": "b", "text": "Старые CR ОСТАНУТСЯ в etcd как есть — schema validation применяется только на CREATE/UPDATE, не на existing объекты. Чтение через kubectl get работает, выводит objects с отсутствующим полем. Но любой UPDATE этих CR начнёт falла — apiserver проверит schema на update payload, который вернётся с required spec.budget. Operator не сможет обновить .status таких CR. Workaround: добавить поле в каждый CR через kubectl patch (или защитить полем default value в schema, чтобы оно автоматически появлялось)" },
+        { "id": "c", "text": "apiserver автоматически удалит invalid CR" },
+        { "id": "d", "text": "kubectl get вернёт ошибку для старых CR" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Schema validation в CRD применяется только на write operations (CREATE и UPDATE). Existing объекты в etcd никем не валидируются заново — они там лежат как есть, в byte form, и читаются как есть. Это означает breaking change в required: новые объекты должны иметь поле, старые не могут быть UPDATE-нуты без него. Это создаёт subtle bug: operator пытается обновить .status (через subresource) — этот UPDATE тоже валидируется apiserver-ом по schema, fails. CR застывает в incorrect state. Mitigations: (1) Никогда не делайте поле required без default — добавляйте через schema.openAPIV3Schema.properties.spec.properties.budget.default: <value>. (2) Migration script: kubectl patch добавит поле в каждый CR перед deploy нового CRD. (3) Versioning: новое required поле в v2, conversion webhook от v1 заполняет дефолтом. Это типичная грабля API evolution.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m18-exam-q5",
+      "type": "true-false",
+      "question": "Operator может работать со standard RBAC permissions для своих CR через manifests, без необходимости создавать ServiceAccount/Role вручную.",
+      "correctAnswer": false,
+      "explanation": "Operator — это обычный Pod в Deployment. Pod работает под ServiceAccount, который определяет, что он может делать через RBAC. Без явного ServiceAccount + Role/ClusterRole + Binding operator не сможет: читать/обновлять свои CR (PostgresCluster и т.д.), создавать managed resources (StatefulSet, Service, Secret), обновлять status. Это явные permissions, которые надо настроить. Operator framework (Kubebuilder) генерирует RBAC manifests из markers в коде (kubebuilder:rbac comments), но они должны быть apply-нуты в кластер. Без RBAC operator получает 403 Forbidden и просто пишет ошибки в логи. Стандартный operator install включает: ServiceAccount + ClusterRole/Role + Binding + Deployment + CRD — все вместе, обычно через Helm chart или single YAML.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-exam-q6",
+      "type": "multiple-choice",
+      "question": "Команда хочет применить policy: 'все Deployments должны иметь label cost-center'. Какой из подходов имеет НАИМЕНЬШЕЕ количество failure modes в production?",
+      "options": [
+        { "id": "a", "text": "Custom ValidatingWebhook на Go, deployed как Pod" },
+        { "id": "b", "text": "ValidatingAdmissionPolicy (CEL): in-tree validation в kube-apiserver. Нет внешнего webhook Pod, нет caBundle, нет network call, нет failurePolicy outage risk. Простой CEL expression: object.metadata.labels.exists(k, k == 'cost-center'). Меньше moving parts = меньше точек отказа. Webhook нужен только если CEL недостаточно мощный" },
+        { "id": "c", "text": "Custom controller, который удаляет неправильные Deployments" },
+        { "id": "d", "text": "Kubernetes RBAC с verbs: [restricted-create]" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "VAP — это эволюция admission policies. Сравнение failure modes: (1) Custom webhook — Pod может упасть, network glitch, TLS issue, deployment misconfig, failurePolicy: Fail outage. (2) Kyverno/Gatekeeper — те же risks (они тоже webhooks), плюс CRDs и DSL для изучения. (3) VAP — in-tree CEL evaluator, никаких внешних компонентов. Если kube-apiserver работает — VAP работает. Если он не работает — кластер uсё равно не работает. Это zero added failure modes. CEL достаточно мощный для большинства policy needs (label requirements, image regex, deny privileged, resource limits checks). Используйте VAP когда возможно, webhook только если нужны capabilities за пределами CEL (external API calls, stateful checks).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m18-exam-q7",
+      "type": "multiple-choice",
+      "question": "Operator реализован с replicas: 3 (HA setup). Leader держит Lease, остальные standby. Лидер потерял Lease (network partition между Pod и apiserver на 30s). Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Все три Pod-а начнут одновременно реконсилировать — race conditions" },
+        { "id": "b", "text": "После того как Lease истёк (TTL по умолчанию 15s, renew 10s), один из standby Pod захватывает Lease — становится новым лидером. Старый Pod при восстановлении connection увидит, что не держит Lease, и перестанет reconcile (внутри controller-runtime есть OnStoppedLeading callback, обычно вызывает os.Exit). Это safe hand-over без double-reconcile в overlap window. Краткий период (несколько секунд) кластер без active operator — приемлемый trade-off за HA" },
+        { "id": "c", "text": "Старый лидер остаётся лидером" },
+        { "id": "d", "text": "Кластер падает в split-brain" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Leader election через Lease объект в coordination.k8s.io: Lease имеет holderIdentity (current leader) и acquireTime + renewTime + leaseDurationSeconds (TTL). Лидер каждые ~10s обновляет renewTime (renew). Если за TTL (~15s) renew не пришёл — Lease считается expired, и другие candidates могут попытаться взять его через optimistic CAS (compare-and-swap на metadata.resourceVersion). Один выигрывает, становится лидером. Старый Pod, потерявший connectivity, при восстановлении делает Get на Lease, видит, что holderIdentity не свой — и через OnStoppedLeading callback завершается (os.Exit обычно). Это даёт safe hand-over: либо ровно один лидер, либо никакой (на короткий период). Никакого split-brain, потому что operator-coderis написан атомарно через CAS.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m18-exam-q8",
+      "type": "multiple-choice",
+      "question": "Pod создан, kubectl get pod показывает 2 containers: app и envoy. Но в YAML manifest, который apply-нул user, есть только app. Где появился второй container?",
+      "options": [
+        { "id": "a", "text": "В kubelet — он динамически добавляет sidecars" },
+        { "id": "b", "text": "В фазе mutating admission. Istio MutatingAdmissionWebhook (namespace имеет label istio-injection=enabled) перехватил CREATE Pod request, вернул JSON patch добавляющий container envoy + initContainer istio-init + volumes для cert/secret. apiserver применил patch ДО записи в etcd. Пользователь apply-нул один container, в etcd сохранён Pod с двумя — kubelet и все downstream видят final объект" },
+        { "id": "c", "text": "Через CRD sidecar.istio.io, который автоматически создал второй Pod" },
+        { "id": "d", "text": "Через DaemonSet, который потом запускает envoy в namespace user" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Sidecar injection — canonical use case mutating admission. Никакого 'после-факт' добавления — это нарушение immutability Pod spec. Истинная мутация на admission phase: apiserver вызывает webhook, получает JSON Patch (RFC 6902), применяет к incoming Pod object. Pod записывается в etcd уже с двумя containers, scheduler ищет node для двух, kubelet запускает оба. Pod manifest пользователя — это namestack ONE container; ETCD state — final TWO containers. Чтобы увидеть, что injectится: kubectl apply --dry-run=server -f pod.yaml -o yaml — apiserver применяет admission и показывает результат, не записывая. Это полезно для debugging.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-exam-q9",
+      "type": "multiple-choice",
+      "question": "Кому из утверждений про CRDs и operators ЛОЖНО?",
+      "options": [
+        { "id": "a", "text": "Operator = CRD + controller; без controller CRD — просто хранилище" },
+        { "id": "b", "text": "kubectl explain работает для CRD автоматически, если schema толковая" },
+        { "id": "c", "text": "Удаление CRD каскадно удаляет все CR этого kind по кластеру" },
+        { "id": "d", "text": "metrics-server — это пример operator (CRD + controller)" }
+      ],
+      "correctAnswer": "d",
+      "explanation": "Утверждение про metrics-server ЛОЖНО. metrics-server — это AGGREGATED API SERVER, не operator. Различия: (1) Нет CRD — PodMetrics/NodeMetrics типы доступны через aggregated API (зарегистрирован APIService v1beta1.metrics.k8s.io). (2) Storage в памяти metrics-server Pod, не в etcd. (3) Никакого controller, реконсилирующего state — metrics-server scrape kubelets и отдаёт данные в memory. metrics-server использует другой extension механизм Kubernetes (AAS). Остальные утверждения верны: a (operator = CRD + controller — основа), b (kubectl explain работает на CRD через OpenAPI schema), c (DELETE crd cascades all CR — это garbage collection через apiserver).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-exam-q10",
+      "type": "multiple-choice",
+      "question": "Production кластер. Ставится новый policy engine Kyverno (admission webhooks). Через час после установки CI/CD не может deploy: все kubectl apply Deployment упираются в timeout. Что наиболее вероятно случилось?",
+      "options": [
+        { "id": "a", "text": "Kyverno apply не сработал, нужно retry" },
+        { "id": "b", "text": "Kyverno admission webhooks (ValidatingWebhookConfiguration + MutatingWebhookConfiguration) зарегистрированы с failurePolicy: Fail и без proper namespaceSelector, исключающего kube-system. Kyverno Pods упали или не Ready, или сетевой/RBAC issue с webhook Service — apiserver не получает ответ, валит request с timeout. Cycle: Kyverno нужен, чтобы deploy его managed-by-policy resources, но он сам залочил себя при downtime. Recovery — kubectl delete validatingwebhookconfiguration kyverno-* (временно отключить enforcement), починить Kyverno, восстановить" },
+        { "id": "c", "text": "etcd переполнен" },
+        { "id": "d", "text": "RBAC сломался" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это classic Kyverno/Gatekeeper outage. Webhook с failurePolicy: Fail блокирует ВСЕ matching requests когда не отвечает. Если namespaceSelector не исключает критичные namespaces (kube-system, kyverno) — попадаем в cycle: для починки Kyverno нужно сделать changes (Pods, ConfigMaps, и т.д.), но эти changes блокируются Kyverno-же. Recovery: (1) kubectl get validatingwebhookconfigurations / mutatingwebhookconfigurations — посмотреть, что зарегистрировано Kyverno. (2) kubectl delete <name> — удалить webhook config (это временно снимает блокировку). (3) Diagnose: kubectl get pods -n kyverno — почему Pod не Ready, fix root cause. (4) Reinstall webhook config после fix. Best practice always: failurePolicy: Fail только с namespaceSelector matchExpressions key=kubernetes.io/metadata.name operator=NotIn values=[kube-system,kyverno]. Также matchConditions с CEL для skip определённых cases.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

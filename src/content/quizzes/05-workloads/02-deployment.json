@@ -1,0 +1,88 @@
+{
+  "lessonSlug": "05-workloads/02-deployment",
+  "moduleId": "05-workloads",
+  "_meta": {
+    "idPrefix": "k8s-m05-02",
+    "description": "Use IDs: k8s-m05-02-q1, k8s-m05-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m05-02-q1",
+      "type": "multiple-choice",
+      "question": "При выполнении kubectl set image deploy/web nginx=nginx:1.28 в кластере с Deployment (replicas=4, RollingUpdate, maxSurge=25%, maxUnavailable=25%). Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Все 4 старых Pods будут немедленно убиты, потом созданы 4 новых с image=1.28" },
+        { "id": "b", "text": "Текущий ReplicaSet будет обновлён с новым image; Pods постепенно пересоздадутся в рамках того же RS" },
+        { "id": "c", "text": "Создаётся новый ReplicaSet с image=1.28 и pod-template-hash; controller постепенно scale-ит новый RS up и старый down, поддерживая инвариант 3-5 Pods доступно (replicas±25%)" },
+        { "id": "d", "text": "Существующие Pods перезапустятся in-place с новым image без создания нового ReplicaSet" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Deployment делает rolling update НЕ модификацией существующего RS, а созданием НОВОГО ReplicaSet с уникальным pod-template-hash в имени. Старый RS остаётся в кластере, его controller постепенно scale-ит down. Новый RS постепенно scale-ит up. Инварианты: maxSurge=25% от 4 = 1 → максимум 4+1=5 Pods одновременно; maxUnavailable=25% от 4 = 1 → минимум 4-1=3 Pods доступно. Controller балансирует в этих рамках. После завершения старый RS остаётся с replicas=0 (для возможного rollback) — пока его не вытеснит revisionHistoryLimit.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-02-q2",
+      "type": "multiple-choice",
+      "question": "Зачем DeploymentController автоматически добавляет label pod-template-hash в spec.template Pod-ов?",
+      "options": [
+        { "id": "a", "text": "Для аудита: чтобы видеть, кто создал Pod" },
+        { "id": "b", "text": "Чтобы каждый ReplicaSet мог через selector управлять ТОЛЬКО Pod-ами своей ревизии и они не путались во время одновременной работы нескольких RS" },
+        { "id": "c", "text": "Это требование admission control: без хеша Pod не будет создан" },
+        { "id": "d", "text": "Для backward compatibility со старыми версиями kubectl" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Во время rolling update в кластере одновременно работают Pods двух (или больше) ревизий: старого RS и нового RS. Оба RS имеют похожий selector (например, app=web). Без дополнительного дискриминатора оба RS пытались бы 'управлять' одними и теми же Pod-ами — хаос. DeploymentController добавляет в spec.template.metadata.labels и в selector каждого RS уникальный hash от template (например, pod-template-hash=7d4b9f4f7). Получается: старый RS имеет selector {app: web, pod-template-hash: 7d4b9f}, новый — {app: web, pod-template-hash: 9c2e8a}. Селекторы не пересекаются — каждый RS видит только свои Pods.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-02-q3",
+      "type": "true-false",
+      "question": "kubectl rollout undo deploy/web возвращает Deployment на предыдущую ревизию, удаляя ту, которая была текущей.",
+      "correctAnswer": false,
+      "explanation": "Rollback НЕ удаляет ревизию — он СОЗДАЁТ новую ревизию, в которой template скопирован из целевой. Если Deployment был на ревизии 5, undo создаст ревизию 6 с template из 4 (предыдущей). Это сохраняет линейную историю — можно потом снова откатить и вернуться на 5. Поэтому после undo номер ревизии всегда УВЕЛИЧИВАЕТСЯ, а не уменьшается. Это поведение очень важно понимать для CI/CD: если поставлен revisionHistoryLimit=2, после нескольких undo старые ревизии теряются и откатиться обратно становится невозможно.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-02-q4",
+      "type": "multiple-choice",
+      "question": "Команда kubectl rollout restart deploy/web триггерит rollout, даже если ни image, ни env не менялись. Как это работает технически?",
+      "options": [
+        { "id": "a", "text": "kubectl напрямую посылает специальный сигнал DeploymentController через REST API endpoint /restart" },
+        { "id": "b", "text": "kubectl добавляет в spec.template.metadata.annotations поле kubectl.kubernetes.io/restartedAt с текущим timestamp — это меняет template, что триггерит создание нового RS" },
+        { "id": "c", "text": "kubectl временно ставит replicas=0, ждёт удаления Pod-ов, потом возвращает старое значение" },
+        { "id": "d", "text": "kubectl удаляет существующий ReplicaSet, после чего controller пересоздаёт его с теми же Pod-ами" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "rollout restart использует элегантный хак: добавляет в spec.template.metadata.annotations аннотацию kubectl.kubernetes.io/restartedAt со значением текущего ISO timestamp. Технически это изменение Pod template — поэтому DeploymentController видит diff в template hash и создаёт новый ReplicaSet. Все pod-ы постепенно пересоздаются по обычной RollingUpdate механике. Используется когда нужно перезапустить Pods (например, чтобы они перечитали ConfigMap, если он не подключён через volume; или просто 'на всякий случай' для сброса состояния), но image и конфигурация остались те же.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-02-q5",
+      "type": "multiple-choice",
+      "question": "Зачем нужно поле kubernetes.io/change-cause в аннотациях Deployment? Какая разница с deprecated --record флагом?",
+      "options": [
+        { "id": "a", "text": "change-cause — это просто переименование --record для соответствия Kubernetes naming conventions, функционально идентично" },
+        { "id": "b", "text": "kubectl --record автоматически сохранял команду kubectl как change-cause; с v1.22 он deprecated, и теперь нужно вручную ставить аннотацию kubernetes.io/change-cause — она показывается в kubectl rollout history для понимания зачем была сделана ревизия" },
+        { "id": "c", "text": "change-cause проверяется admission controller-ом — без неё Deployment нельзя обновить" },
+        { "id": "d", "text": "Это поле audit log Kubernetes, не имеет отношения к Deployment" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "До v1.22 был флаг --record для kubectl команд (apply, set image, и т.д.) — он автоматически сохранял командную строку в аннотацию kubernetes.io/change-cause Deployment-а. С v1.22 этот флаг помечен deprecated (потому что был хрупкий — работал не для всех команд). Теперь правильный подход: вручную ставить аннотацию через kubectl annotate или прямо в YAML. Эта аннотация показывается в колонке CHANGE-CAUSE команды kubectl rollout history — даёт человеку контекст 'зачем была сделана ревизия 5'. Без неё там просто <none>.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-02-q6",
+      "type": "multiple-choice",
+      "question": "Что произойдёт, если поставить revisionHistoryLimit: 0?",
+      "options": [
+        { "id": "a", "text": "Deployment откажется обновляться — нужно минимум 1 ревизия" },
+        { "id": "b", "text": "Сохраняется только текущая ревизия, ни один старый ReplicaSet не хранится — rollback невозможен" },
+        { "id": "c", "text": "Сохраняется неограниченное количество ревизий (0 = no limit)" },
+        { "id": "d", "text": "Deployment работает в режиме Recreate автоматически" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "revisionHistoryLimit=0 означает: НЕ хранить никаких старых ReplicaSet после успешного rollout. Сразу после завершения rolling update предыдущий RS удаляется. Плюс: экономия места в etcd, нет 'мусорных' пустых RS. Минус: нельзя откатиться. Используется только для эфемерных или managed Deployments (например, Helm-релизов с собственным rollback-механизмом через chart history). В обычной работе оставляют default=10 или ставят 3-5. revisionHistoryLimit=null/не указано — берётся default 10.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

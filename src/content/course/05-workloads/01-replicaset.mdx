@@ -1,0 +1,331 @@
+---
+title: "ReplicaSet: контроллер репликации Pods"
+description: "ReplicaSet — низкоуровневый workload-объект, который обеспечивает заданное число Pod-replicas через label selector. Reconcile loop ReplicaSetController, matchLabels vs matchExpressions, ownerReferences и cascade delete, почему direct RS usage — anti-pattern."
+order: 1
+difficulty: "intermediate"
+estimatedTime: 18
+topics: ["ReplicaSet", "Controller reconcile", "Label selector", "ownerReferences", "Workloads"]
+---
+
+# ReplicaSet: контроллер репликации Pods
+
+Pod сам по себе — одноразовый объект: упал — никто его не пересоздаст. Чтобы получить self-healing — нужен контроллер, который следит за желаемым количеством Pod-replicas и поднимает новые взамен упавших. Самый низкоуровневый такой контроллер — **ReplicaSet**.
+
+ReplicaSet редко создают напрямую (для этого есть Deployment), но понимать его обязательно — Deployment под капотом управляет именно ReplicaSet-ами, и при rollout-ах, отладке, rollback-ах вы будете видеть и работать с ReplicaSet объектами напрямую.
+
+---
+
+## Что такое ReplicaSet
+
+ReplicaSet — это API-объект группы `apps/v1`, который гарантирует, что в кластере в любой момент времени работает **ровно столько Pod-ов**, сколько указано в `spec.replicas`, причём эти Pod-ы матчатся по `spec.selector`.
+
+```yaml
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+      tier: frontend
+  template:
+    metadata:
+      labels:
+        app: web
+        tier: frontend
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+```
+
+Три обязательных поля:
+
+- `spec.replicas` — желаемое число Pod-ов (по умолчанию 1, если не указано)
+- `spec.selector` — label selector, по которому RS находит "свои" Pod-ы
+- `spec.template` — Pod template, который RS использует для создания новых Pod-ов
+
+<Callout type="note">
+ReplicaSet — это эволюция старого ReplicationController (`v1`). Главное отличие: ReplicationController поддерживает только equality-based selectors (`key=value`), а ReplicaSet — ещё и set-based через matchExpressions (`In`, `NotIn`, `Exists`, `DoesNotExist`). С v1.16 ReplicationController считается deprecated в пользу ReplicaSet и Deployment.
+</Callout>
+
+---
+
+## Reconcile loop: как ReplicaSetController работает
+
+ReplicaSet — это всего лишь декларативный объект в etcd. Всю работу делает **ReplicaSetController**, который живёт в kube-controller-manager.
+
+<DiagramContainer title="Reconcile loop ReplicaSetController" color="emerald">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="watch ReplicaSets" tooltip="Controller подписан через watch на изменения всех ReplicaSet-объектов в кластере. Каждое создание/обновление/удаление RS вызывает reconcile в очереди для этого объекта.">
+        ADDED / MODIFIED / DELETED
+      </DataBox>
+      <DataBox label="watch Pods" tooltip="Параллельно controller подписан на все Pods. Когда Pod падает или удаляется — controller ищет владеющий RS через ownerReferences и кладёт его в reconcile-очередь.">
+        Pod events
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="reconcile тик" />
+    <FlowRow>
+      <DataBox label="1. Список владений" tooltip="Controller листает все Pods в namespace и фильтрует те, что матчатся spec.selector ЭТОГО ReplicaSet. Это owned Pods.">
+        matchSelector(pods)
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="сравнение" />
+    <FlowRow>
+      <DataBox label="2. diff" tooltip="actual = len(ownedPods), desired = spec.replicas. Если actual < desired — создать (desired - actual) Pod-ов. Если actual > desired — удалить (actual - desired) Pod-ов.">
+        desired vs actual
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="действие" />
+    <FlowRow>
+      <DataBox label="3a. Create" tooltip="Для каждого недостающего Pod: создать новый Pod-объект на основе spec.template, добавить labels из template.metadata.labels, проставить ownerReference на этот RS, POST на API server. Дальше scheduler и kubelet делают своё.">
+        POST /pods
+      </DataBox>
+      <DataBox label="3b. Delete" tooltip="Если actual > desired (например, кто-то добавил label на чужой Pod и он стал матчиться) — controller удаляет лишние Pods. Выбирает кандидатов: сначала те, что Pending и без node assignment, потом newest-first.">
+        DELETE /pods/&#123;name&#125;
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+Это **level-triggered reconciliation**. Controller не реагирует на конкретное событие — он смотрит на актуальное состояние мира и приводит его к желаемому. Если controller упадёт, поднимется, ребутнётся — он перечитает state и продолжит.
+
+```bash
+# Создать RS
+kubectl apply -f rs.yaml
+
+# Посмотреть
+kubectl get rs
+# NAME   DESIRED   CURRENT   READY   AGE
+# web    3         3         3       2m
+
+# Удалить один Pod вручную
+kubectl delete pod -l app=web --limit=1
+
+# Controller тут же создаст новый
+kubectl get pods -l app=web
+# web-abc12   Running   2m
+# web-def34   Running   2m
+# web-xyz56   Running   3s   # ← новый
+```
+
+---
+
+## Selector — это не template.labels
+
+Здесь живёт самый коварный момент ReplicaSet, который многие проваливают на собеседовании.
+
+**ReplicaSet НЕ привязан к labels Pod template.** Он связывает Pod-ы через `spec.selector`. Template — это всего лишь шаблон для создания новых Pod-ов; владение определяется матчингом selector против actual labels на Pod-ах.
+
+<Callout type="warning">
+Если labels в `spec.template.metadata.labels` НЕ матчатся `spec.selector` — API server отклонит создание ReplicaSet с ошибкой `selector does not match template labels`. Это защита от очевидной ошибки.
+</Callout>
+
+Но если вручную поменять selector на уже существующем RS — старые Pod-ы становятся **orphan** (RS их больше не "видит"), а новые Pod-ы создаются под новый selector.
+
+<DiagramContainer title="Что произойдёт при смене selector" color="amber">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Состояние T0" tooltip="RS с selector &#123;app: web&#125;, replicas=3. Controller видит 3 owned Pods с label app=web.">
+        selector=&#123;app: web&#125;, 3 Pods app=web
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="меняем selector через kubectl edit" />
+    <FlowRow>
+      <DataBox label="Состояние T1" tooltip="Selector теперь &#123;app: web, version: v2&#125;. Старые 3 Pods имеют только app=web — НЕ матчатся новый selector. Они становятся orphan: ownerReference на RS остаётся, но controller считает их чужими.">
+        selector=&#123;app: web, version: v2&#125;
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="reconcile тик" />
+    <FlowRow>
+      <DataBox label="3 orphan + 3 new" tooltip="Controller видит 0 матчингов под новый selector → создаёт 3 новых Pods с правильными labels из template. Старые 3 Pods продолжают жить — но не управляются этим RS. Итого в кластере 6 Pods.">
+        6 Pods total: 3 old + 3 new
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+Это причина, по которой `spec.selector` в ReplicaSet помечен как **immutable** в более новых API (Deployment уже не даёт его менять без force). Но в чистом RS — можно изменить через `kubectl edit`, и это породит хаос.
+
+---
+
+## matchLabels vs matchExpressions
+
+Selector в ReplicaSet поддерживает два формата.
+
+**matchLabels** — equality-based, простой словарь:
+
+```yaml
+selector:
+  matchLabels:
+    app: web
+    tier: frontend
+```
+
+Match если у Pod-а ВСЕ указанные labels с указанными значениями (AND).
+
+**matchExpressions** — set-based, более гибкий:
+
+```yaml
+selector:
+  matchExpressions:
+    - key: app
+      operator: In
+      values: ["web", "api"]
+    - key: tier
+      operator: NotIn
+      values: ["debug"]
+    - key: legacy
+      operator: DoesNotExist
+```
+
+Операторы:
+
+- `In` — значение label входит в `values`
+- `NotIn` — значение НЕ входит
+- `Exists` — label с таким key существует (значение неважно, `values` не указывается)
+- `DoesNotExist` — label с таким key отсутствует
+
+Можно использовать оба формата одновременно — они комбинируются по AND.
+
+---
+
+## ownerReferences и cascade delete
+
+Когда ReplicaSetController создаёт Pod, он проставляет на него **ownerReference**:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-abc12
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: ReplicaSet
+      name: web
+      uid: 8c4d9a1e-...
+      controller: true
+      blockOwnerDeletion: true
+```
+
+`controller: true` означает что этот owner — основной (Pod может иметь несколько ownerReferences, но только один с `controller: true`).
+
+<DiagramContainer title="Граф owner references" color="indigo">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="ReplicaSet" tooltip="Корень цепочки в случае прямого использования RS. При Deployment — корнем будет Deployment, и RS получит ownerReference на Deployment.">
+        rs/web
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="ownerReferences" />
+    <FlowRow>
+      <DataBox label="Pod 1" tooltip="ownerReferences указывает на rs/web. blockOwnerDeletion=true — нельзя удалить RS не удалив Pod (без --cascade=orphan).">
+        web-abc12
+      </DataBox>
+      <DataBox label="Pod 2" tooltip="Каждый Pod создан этим RS получает такой же ownerReference. Это позволяет garbage collector выстроить дерево объектов.">
+        web-def34
+      </DataBox>
+      <DataBox label="Pod 3" tooltip="При удалении RS garbage collector обходит дерево по ownerReferences и удаляет все Pods с этим owner.">
+        web-xyz56
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+**Cascade delete:**
+
+```bash
+# Удалить RS и все его Pods (default — cascade=background)
+kubectl delete rs web
+
+# Удалить RS, но оставить Pods (они станут orphan)
+kubectl delete rs web --cascade=orphan
+```
+
+Когда `--cascade=orphan`, garbage collector НЕ удаляет Pods. Они остаются жить, но без управляющего контроллера — превращаются в обычные одноразовые Pods.
+
+<Callout type="tip">
+Cascade delete — это работа отдельного компонента `kube-controller-manager` под именем **garbage collector**. Он watch-ит owner references и при удалении owner-объекта чистит зависимые. Поэтому удаление RS не происходит "мгновенно" — это асинхронный процесс.
+</Callout>
+
+---
+
+## Scaling
+
+ReplicaSet легко scale-ить:
+
+```bash
+# Imperative
+kubectl scale rs/web --replicas=5
+
+# Declarative (через edit или apply)
+kubectl edit rs/web   # изменить spec.replicas
+```
+
+Scaling — это просто изменение `spec.replicas` в API server. Controller увидит diff и создаст/удалит Pods. **Никакого rolling update нет** — все новые реплики появляются сразу же (как только scheduler найдёт ноды).
+
+---
+
+## Почему ReplicaSet напрямую — anti-pattern
+
+В production вы почти никогда не создаёте ReplicaSet напрямую. Используется **Deployment**, который под капотом создаёт ReplicaSet-ы.
+
+Причины:
+
+- **Нет revision history**. Если вы обновите `spec.template.spec.containers[0].image` в RS, controller просто пересоздаст Pods на новый образ — и старого RS больше не будет. Откатиться некуда.
+- **Нет rolling update**. Изменение template в RS не даёт rolling update — он просто меняет шаблон для будущих созданий, существующие Pods не пересоздаются.
+- **Deployment даёт всё это бесплатно**. Он создаёт новый RS на каждую ревизию, постепенно scale-ит новый up и старый down, хранит historry для rollback.
+
+<Callout type="warning">
+Прямое использование ReplicaSet оправдано только в очень специфичных сценариях (например, при написании оператора, который сам управляет лайфциклом ревизий). В 99% случаев CKAD-таска требует Deployment, а не RS.
+</Callout>
+
+---
+
+## kubectl: типичные команды
+
+```bash
+# Создать
+kubectl apply -f rs.yaml
+
+# Посмотреть список
+kubectl get rs
+kubectl get rs -o wide   # с image и selector
+
+# Описать
+kubectl describe rs/web
+
+# Изменить число реплик
+kubectl scale rs/web --replicas=5
+
+# Удалить (cascade — Pods тоже удалятся)
+kubectl delete rs/web
+
+# Удалить, но сохранить Pods
+kubectl delete rs/web --cascade=orphan
+```
+
+Просмотр через describe покажет события controller-а:
+
+```text
+Events:
+  Type    Reason            Age   From                   Message
+  ----    ------            ----  ----                   -------
+  Normal  SuccessfulCreate  2m    replicaset-controller  Created pod: web-abc12
+  Normal  SuccessfulCreate  2m    replicaset-controller  Created pod: web-def34
+  Normal  SuccessfulCreate  2m    replicaset-controller  Created pod: web-xyz56
+```
+
+---
+
+<KnowledgeCheck
+  question="Что произойдёт, если вручную через kubectl edit изменить spec.selector существующего ReplicaSet так, чтобы он перестал матчиться с labels уже работающих Pods?"
+  answer="Существующие Pods станут orphan: у них останется ownerReference на этот RS, но controller перестанет их 'видеть' через selector. Controller увидит actual=0 owned Pods под новый selector и создаст spec.replicas новых Pods с labels из template. В итоге в кластере останутся: старые Pods (живут, но без управления), плюс новые Pods (создал RS). Это распространённый источник 'zombie' Pods. Именно поэтому в Deployment selector сделан immutable — нельзя изменить без force. Лучшая практика: не менять selector работающего workload, создать новый workload и удалить старый."
+/>

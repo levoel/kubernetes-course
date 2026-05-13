@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "08-services-networking/02-service-types",
+  "moduleId": "08-services-networking",
+  "_meta": {
+    "idPrefix": "k8s-m08-02",
+    "description": "Use IDs: k8s-m08-02-q1, k8s-m08-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m08-02-q1",
+      "type": "multiple-choice",
+      "question": "В Service spec поля port, targetPort и nodePort — какое из описаний верное?",
+      "options": [
+        { "id": "a", "text": "port = порт на ClusterIP (Service frontend), targetPort = порт внутри backend Pod (containerPort), nodePort = порт на каждой ноде (только для NodePort/LoadBalancer)" },
+        { "id": "b", "text": "port и targetPort — синонимы, nodePort — alias на port" },
+        { "id": "c", "text": "port — это external port у LoadBalancer, targetPort — на ноде, nodePort — внутри контейнера" },
+        { "id": "d", "text": "Все три обязательны при создании любого Service" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "**port** — это порт самого Service на ClusterIP. Клиент, который пишет на ClusterIP, использует именно этот порт. **targetPort** — порт внутри backend Pod, куда Service форвардит трафик (это containerPort из Pod-а). Может быть числом или именованным портом. **nodePort** — порт на каждой ноде кластера, открытый для типов NodePort/LoadBalancer. Используется только для external доступа. Диапазон по умолчанию 30000-32767. Для обычного ClusterIP Service нужны только port и targetPort.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-02-q2",
+      "type": "multiple-choice",
+      "question": "Pod создан с label app=web. В namespace есть Service с selector {app: web}. Pod НЕ появляется в Endpoints этого Service. В чём наиболее вероятная причина?",
+      "options": [
+        { "id": "a", "text": "Service был создан после Pod-а — нужно пересоздать Service" },
+        { "id": "b", "text": "Pod не Ready: его readinessProbe возвращает fail или ещё не выполнилась. EndpointSlice controller включает в endpoints только Ready Pods" },
+        { "id": "c", "text": "Selector использует matchLabels — нужен matchExpressions для эндпоинтов" },
+        { "id": "d", "text": "Pod в другом namespace — Service не видит чужие namespaces" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "EndpointSlice controller (часть kube-controller-manager) watches Pods и Services. Для каждого Service со selector он находит Pods с матчингом labels, но **включает в endpoints только Ready Pods** (Pod.status.conditions с type=Ready и status=True). Если у Pod-а readinessProbe failed, или probe ещё не выполнилась первый раз, или Pod в Pending — он не Ready, его IP не появится в endpoints. Это критичный механизм graceful rollout — kube-proxy не будет балансить трафик на Pod, который не готов. Решение: посмотреть `kubectl describe pod` — там будут события probe и причина NotReady. Service создание-после-Pod не имеет значения для endpoints (это для env vars). Service видит Pods только в своём namespace — но это другая ситуация.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-02-q3",
+      "type": "true-false",
+      "question": "Service с типом ExternalName имеет ClusterIP, и kube-proxy создаёт для него iptables-правила DNAT на external address.",
+      "correctAnswer": false,
+      "explanation": "ExternalName — необычный тип: **без ClusterIP, без selectors, без endpoints, без iptables-правил**. Это чистый DNS-уровень. CoreDNS добавляет CNAME-запись `<service-name>.<namespace>.svc.cluster.local → externalName`. Когда Pod пишет на это имя, DNS возвращает CNAME, дальше резолвится через обычную DNS-цепочку до реального адреса. kube-proxy в этом не участвует. Если нужен реальный proxy на external IP через kube-proxy — используют Service без selector + manual Endpoints с external IP в addresses.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-02-q4",
+      "type": "multiple-choice",
+      "question": "В чём принципиальное отличие headless service (clusterIP: None) от обычного ClusterIP Service?",
+      "options": [
+        { "id": "a", "text": "Headless service быстрее работает — меньше hop в kube-proxy" },
+        { "id": "b", "text": "Headless service не имеет ClusterIP и kube-proxy не создаёт для него правила. CoreDNS возвращает напрямую A-записи на каждый Pod IP — клиент видит все backends и может балансить сам" },
+        { "id": "c", "text": "Headless service — это alias на NodePort без external exposure" },
+        { "id": "d", "text": "Headless service нельзя использовать с selector — endpoints всегда заполняются вручную" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "При `clusterIP: None` K8s не выделяет виртуальный IP, kube-proxy не создаёт для этого Service правил в netfilter. Но Service-объект остаётся, endpoints (EndpointSlice) создаются как обычно (если есть selector). Разница в DNS: для обычного Service CoreDNS возвращает один A-record (ClusterIP), для headless — **множество A-records, по одному на каждый Ready Pod IP**. Клиент получает все backends в DNS-response и должен сам решить, к какому идти (или балансить). Это критично для: (1) gRPC и других long-connection clients с client-side LB, (2) StatefulSets (имена `<pod-name>.<service-name>`), (3) peer-to-peer apps. Селектор работает как обычно — отличается только наличие ClusterIP.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-02-q5",
+      "type": "multiple-choice",
+      "question": "Команда `ping 10.96.0.10` где 10.96.0.10 — это ClusterIP активного Service. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Pong от Service-objecta, ответ от proxy-pod" },
+        { "id": "b", "text": "Ping не получит ответа: ClusterIP — это виртуальный IP, не привязанный ни к одному network interface. Никакой Pod не отвечает на ARP с этим IP. Netfilter-правила kube-proxy для ClusterIP обрабатывают только TCP/UDP (с DNAT), не ICMP" },
+        { "id": "c", "text": "Команда получит ответы от всех backend Pods — kube-proxy сделает broadcast" },
+        { "id": "d", "text": "Команда сначала пингает один backend Pod, потом другой через round-robin" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ClusterIP — призрак. Он существует ТОЛЬКО в виде правил в netfilter (или IPVS/nftables table). На уровне Linux: нет интерфейса с этим IP, нет ARP responder. Правила kube-proxy матчат пакеты по `dst=ClusterIP AND протокол ∈ {TCP, UDP, SCTP} AND порт=spec.ports[].port` и применяют DNAT на endpoint. ICMP ping использует протокол ICMP, не TCP — он не матчит правила. Пакет проходит через netfilter без преобразования, но никто на ноде не имеет этого IP — пакет уходит в никуда или возвращается ICMP Unreachable. На практике: ping ClusterIP — антипаттерн отладки. Правильно — `curl http://service:port` или `nc -zv service port`.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

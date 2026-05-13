@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "12-probes/02-probe-handlers",
+  "moduleId": "12-probes",
+  "_meta": {
+    "idPrefix": "k8s-m12-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m12-02-q1",
+      "type": "multiple-choice",
+      "question": "В probe указано command: ['sh -c cat /tmp/healthy'] (один элемент в array). Что произойдёт при выполнении?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubelet выполнит shell с командой cat /tmp/healthy."
+        },
+        {
+          "id": "b",
+          "text": "kubelet попытается найти и запустить файл с именем 'sh -c cat /tmp/healthy' (с пробелами) — executable not found, probe всегда failed."
+        },
+        {
+          "id": "c",
+          "text": "kubelet распарсит string и выполнит правильно."
+        },
+        {
+          "id": "d",
+          "text": "API server отвергнет манифест с такой командой."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Каждый элемент array — отдельный argv. Если array из одного элемента 'sh -c cat /tmp/healthy', kubelet передаст это как имя исполняемого файла → not found. Правильно: command: ['sh', '-c', 'cat /tmp/healthy'] — три элемента: shell, флаг, команда.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-02-q2",
+      "type": "multiple-choice",
+      "question": "httpGet probe на /api/users (требует JWT). kubelet идёт без токена. Какой будет результат?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubelet автоматически использует ServiceAccount токен."
+        },
+        {
+          "id": "b",
+          "text": "Endpoint возвращает 401 (Unauthorized) → не входит в 200-399 → probe FAIL. App рестартуется или вырезается из Endpoints, при том что работает."
+        },
+        {
+          "id": "c",
+          "text": "Probe PASS, потому что endpoint ответил."
+        },
+        {
+          "id": "d",
+          "text": "401 считается warning, не fail."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Healthy для httpGet — это диапазон 200-399. 401, 403, 404, 500, 503 — всё failure. Probe на authenticated endpoint — анти-паттерн. Решение: dedicated /healthz без auth, или httpHeaders с токеном (хуже — секрит в манифесте).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-02-q3",
+      "type": "true-false",
+      "question": "Внутри одного probe можно указать сразу два handler — например, httpGet и exec для двойной проверки.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "В probe должен быть ровно один handler. API server отвергнет валидацией. Если нужно проверить несколько условий — агрегируйте в один endpoint в коде, либо разнесите по разным probes (но даже это редко нужно, потому что liveness и readiness служат разным целям).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-02-q4",
+      "type": "multiple-choice",
+      "question": "HTTP сервис, использован tcpSocket probe вместо httpGet. App накосячил конфиг и nginx возвращает 500 на все запросы, но TCP listener жив. Что увидит probe?",
+      "options": [
+        {
+          "id": "a",
+          "text": "FAIL — потому что app возвращает 500."
+        },
+        {
+          "id": "b",
+          "text": "PASS — tcpSocket видит только установку TCP соединения, не статус ответа. False-positive: real клиенты получают 500, probe видит 'healthy'."
+        },
+        {
+          "id": "c",
+          "text": "tcpSocket автоматически делает HTTP request на /."
+        },
+        {
+          "id": "d",
+          "text": "kubelet распознаёт HTTP service и переключается на httpGet."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "tcpSocket проверяет только TCP-уровень. Для HTTP service это серьёзная false-positive prone настройка. Правильно: httpGet — он видит status code, timeout на response, может проверить headers.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-02-q5",
+      "type": "multiple-choice",
+      "question": "Когда корректно использовать grpc handler (v1.27+ GA) vs exec с grpc_health_probe?",
+      "options": [
+        {
+          "id": "a",
+          "text": "grpc handler работает всегда без подготовки в приложении."
+        },
+        {
+          "id": "b",
+          "text": "grpc handler требует, чтобы app implement grpc.health.v1.Health/Check (gRPC Health Checking Protocol). exec с grpc_health_probe — fallback для кластеров до v1.27 или multi-cluster деплоев. Оба требуют, чтобы app реализовал health service."
+        },
+        {
+          "id": "c",
+          "text": "exec не работает для gRPC."
+        },
+        {
+          "id": "d",
+          "text": "grpc handler автоматически создаёт health service."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В обоих случаях app должен зарегистрировать grpc.health.v1.Health сервис. Различие — где живёт клиент: kubelet сам говорит gRPC (grpc handler, v1.27+) или используется бинарь grpc_health_probe в контейнере (exec). Просто открытый gRPC порт без health service — оба handler-а fail.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

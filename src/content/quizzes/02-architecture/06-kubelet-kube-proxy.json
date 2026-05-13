@@ -1,0 +1,71 @@
+{
+  "lessonSlug": "02-architecture/06-kubelet-kube-proxy",
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-06" },
+  "questions": [
+    {
+      "id": "k8s-m02-06-q1",
+      "type": "multiple-choice",
+      "question": "Что такое ClusterIP сервиса с точки зрения Linux networking?",
+      "options": [
+        {"id": "a", "text": "Реальный IP, на котором слушает userspace proxy сервиса kube-proxy"},
+        {"id": "b", "text": "Виртуальный IP, не привязанный ни к какому интерфейсу — это значение в правилах iptables/IPVS/nftables, которое DNAT-ит трафик на endpoint Pod-ы"},
+        {"id": "c", "text": "IP-адрес контроллера, обрабатывающего health-check Pod-ов сервиса"},
+        {"id": "d", "text": "Loopback интерфейс, который kubelet создаёт на каждой ноде"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "ClusterIP — НЕ реальный IP. На нём никто не слушает, ping не отвечает. Это значение в правилах netfilter: iptables (KUBE-SERVICES → KUBE-SVC-* → KUBE-SEP-*), IPVS (virtual server на dummy interface kube-ipvs0), или nftables sets. Когда пакет с dst=ClusterIP:port попадает в netfilter, kube-proxy-правила делают DNAT на один из endpoint Pod-ов. Дальше connection идёт ПРЯМО между source Pod и destination Pod через conntrack — нет userspace прокси, нет дополнительного hop. Это даёт высокую производительность Services. kube-proxy только настраивает правила, в data path его нет.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-06-q2",
+      "type": "true-false",
+      "question": "kubelet запускает контейнеры напрямую, не используя container runtime.",
+      "correctAnswer": false,
+      "explanation": "Неверно. kubelet НЕ запускает контейнеры сам — он делегирует через CRI gRPC API. На ноде работает container runtime (containerd или CRI-O), который реализует CRI и общается с kubelet через unix socket. Цепочка: kubelet вызывает RuntimeService.RunPodSandbox (создание pause-контейнера и network namespace), потом CreateContainer и StartContainer для каждого контейнера в Pod. Runtime внутри вызывает runc (OCI-runtime) для реального запуска процессов в namespaces и cgroups. До v1.24 был dockershim, который позволял использовать Docker как runtime через тонкую CRI-обёртку — теперь удалён.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-06-q3",
+      "type": "multiple-choice",
+      "question": "Что такое static pod в Kubernetes?",
+      "options": [
+        {"id": "a", "text": "Pod, который не может быть удалён через kubectl"},
+        {"id": "b", "text": "Pod с фиксированным IP, который не меняется при рестарте"},
+        {"id": "c", "text": "Pod, который kubelet запускает напрямую из манифеста на диске (например, /etc/kubernetes/manifests/), без участия scheduler и apiserver; в apiserver регистрируется как mirror pod"},
+        {"id": "d", "text": "Pod, который запускается только при старте кластера и не пересоздаётся"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "Static pod — YAML манифест в /etc/kubernetes/manifests/ (или другой path заданный --pod-manifest-path), который kubelet следит inotify-ом и применяет напрямую. Не требует apiserver и scheduler — kubelet сам управляет жизненным циклом. Это решает chicken-and-egg проблему: control plane процессы (etcd, kube-apiserver, kube-controller-manager, kube-scheduler) в kubeadm-кластере — это static pods. Когда apiserver доступен, kubelet регистрирует static pod в нём как 'mirror pod' с именем <pod>-<nodename> — read-only представление. Изменить через kubectl edit нельзя — нужно править manifest на диске.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-06-q4",
+      "type": "multiple-choice",
+      "question": "Какая разница между iptables и IPVS режимами kube-proxy с точки зрения производительности и масштаба?",
+      "options": [
+        {"id": "a", "text": "iptables быстрее, IPVS — устаревший режим"},
+        {"id": "b", "text": "Они одинаковые по производительности"},
+        {"id": "c", "text": "iptables — linear search по chain-ам (O(N) для N services), деградирует на больших кластерах; IPVS использует kernel hash table (O(1) lookup), сильно быстрее на 1000+ services"},
+        {"id": "d", "text": "iptables работает только для TCP, IPVS — для всех протоколов"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "iptables mode создаёт цепочки правил, которые обрабатываются last-match (linear search). Для каждого нового connection netfilter проходит по chain KUBE-SERVICES линейно — для 1 Service быстро, для 1000 Services latency растёт линейно. На очень больших кластерах (10000+ Services) iptables становится bottleneck-ом. IPVS использует kernel-level IPVS module — он построен поверх kernel hash table, lookup за O(1) независимо от количества Services. Также имеет несколько scheduling алгоритмов (rr, lc, sh, dh). Для больших production кластеров рекомендуется IPVS. С v1.31+ alpha вышел nftables режим — современная замена iptables с похожей на IPVS производительностью.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-06-q5",
+      "type": "multiple-choice",
+      "question": "Когда kubelet запускает Pod, какой компонент отвечает за создание network namespace, выделение IP и настройку сети?",
+      "options": [
+        {"id": "a", "text": "kubelet сам делает это через netlink syscalls"},
+        {"id": "b", "text": "kube-proxy управляет сетью каждого Pod-а"},
+        {"id": "c", "text": "CNI plugin (Calico, Cilium, Flannel, ...), который kubelet вызывает через container runtime во время Pod sandbox creation"},
+        {"id": "d", "text": "scheduler передаёт готовый network config kubelet-у при binding"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "При запуске Pod-а kubelet вызывает RuntimeService.RunPodSandbox у container runtime. Runtime создаёт network namespace и вызывает CNI plugin (binary в /opt/cni/bin/) с command ADD и JSON-конфигом (containerID, namespace path, ifName). CNI plugin: 1) выделяет IP из IPAM; 2) создаёт veth-pair (eth0 в Pod-namespace, veth-cali-* на host); 3) настраивает routing и при необходимости encapsulation (VXLAN, IP-in-IP) или native routing; 4) возвращает результат с назначенным IP. kubelet записывает этот IP в .status.podIP. NetworkPolicy enforcement также делает CNI plugin (Calico, Cilium умеют, Flannel — нет).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

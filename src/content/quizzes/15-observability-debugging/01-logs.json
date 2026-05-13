@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "15-observability-debugging/01-logs",
+  "moduleId": "15-observability-debugging",
+  "_meta": {
+    "idPrefix": "k8s-m15-01",
+    "description": "Use IDs: k8s-m15-01-q1, k8s-m15-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m15-01-q1",
+      "type": "multiple-choice",
+      "question": "kubectl logs my-pod --previous работает после первого крэша контейнера. Pod рестартовал второй раз. Какие логи покажет --previous теперь?",
+      "options": [
+        { "id": "a", "text": "Логи самого первого запуска (изначальной причины крэша)" },
+        { "id": "b", "text": "Логи предыдущего instance — то есть второго запуска, не первого. Логи первого крэша уже потеряны" },
+        { "id": "c", "text": "Объединённые логи всех предыдущих инстансов" },
+        { "id": "d", "text": "Ошибку: --previous работает только один раз за жизнь Pod" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubelet хранит файлы логов только для ОДНОГО предыдущего instance container-а. Когда происходит второй рестарт, старый файл (от первого запуска) затирается логом второго запуска. --previous теперь показывает logs второго запуска. Логи самого первого крэша потеряны навсегда. Это критично для CrashLoopBackOff — нужно сразу сохранять kubectl logs <pod> -p > crash.log при первом обнаружении, иначе оригинальная причина уйдёт.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-01-q2",
+      "type": "multiple-choice",
+      "question": "Где физически на ноде хранятся файлы логов контейнера, которые читает kubelet?",
+      "options": [
+        { "id": "a", "text": "В etcd через apiserver, persistent" },
+        { "id": "b", "text": "В /var/log/pods/<namespace>_<pod>_<uid>/<container>/0.log на ноде, container runtime пишет stdout/stderr в CRI log format, kubelet читает оттуда" },
+        { "id": "c", "text": "Внутри контейнера в /var/log/app.log, kubectl logs читает через exec cat" },
+        { "id": "d", "text": "В Loki / Elasticsearch, кластер обязательно требует centralized logging" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Container runtime (containerd / CRI-O) перехватывает stdout и stderr контейнера и пишет в файл /var/log/pods/<ns>_<pod>_<uid>/<container>/0.log в CRI log format (timestamp stream P/F message). После ротации появляются 1.log, 2.log. kubelet читает эти файлы напрямую — не через runtime API. Это значит: если приложение пишет логи в файл ВНУТРИ контейнера, а не в stdout/stderr — kubectl logs их не увидит. etcd хранит API objects, не логи. Loki — это опциональный centralized logging, не часть Kubernetes.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-01-q3",
+      "type": "true-false",
+      "question": "Если приложение пишет логи только в файл /var/log/app.log внутри контейнера, kubectl logs покажет содержимое этого файла.",
+      "correctAnswer": false,
+      "explanation": "kubectl logs читает только stdout и stderr контейнера через CRI log format на ноде. Файлы внутри контейнера CRI не трогает — там даже могут быть совсем другие файловые системы из-за mount-ns. Решения: (1) Перенастроить app писать в stdout/stderr (cloud-native way). (2) Sidecar-контейнер с shared emptyDir, который делает tail -F /shared/app.log и пишет в свой stdout — теперь kubectl logs <pod> -c log-tailer работает. (3) Fluent Bit DaemonSet, читающий путь напрямую с ноды через hostPath.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-01-q4",
+      "type": "multiple-choice",
+      "question": "kubectl logs my-pod -l app=web --tail=50. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Команда невалидна: -l не работает с конкретным pod-name" },
+        { "id": "b", "text": "kubectl получит последние 50 строк stdout/stderr со ВСЕХ Pods, чьи labels app=web, объединит и выведет (по умолчанию максимум 5 Pods, контролируется --max-log-requests)" },
+        { "id": "c", "text": "Только из my-pod, label игнорируется при указании имени" },
+        { "id": "d", "text": "Будет error: невозможно использовать -l и pod-name одновременно" }
+      ],
+      "correctAnswer": "d",
+      "explanation": "Это ловушка синтаксиса: my-pod и -l app=web взаимоисключающие. kubectl выдаст ошибку 'only a selector (-l) or a pod name is allowed'. Либо kubectl logs my-pod (один конкретный), либо kubectl logs -l app=web --tail=50 (все matching labels). При селекторе по умолчанию ограничено --max-log-requests=5 параллельных streams. С --prefix=true каждая строка получает [pod/<name>/<container>] prefix для дизамбигуации.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-01-q5",
+      "type": "multiple-choice",
+      "question": "Multi-container Pod с containers: app, sidecar, logger. kubectl logs my-pod без -c. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Покажет логи первого container в списке (app)" },
+        { "id": "b", "text": "Покажет логи всех containers подряд" },
+        { "id": "c", "text": "kubectl выдаст ошибку: 'a container name must be specified for pod my-pod, choose one of: [app sidecar logger]'" },
+        { "id": "d", "text": "Покажет logs только container с default annotation" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Для multi-container Pod kubectl logs БЕЗ -c выдаст ошибку с перечислением containers. Это сделано специально — чтобы не было silent поведения 'возьмём первый'. Опции: kubectl logs my-pod -c app (конкретный), kubectl logs my-pod/app (то же), kubectl logs my-pod --all-containers --prefix=true (все с подписями). Init-containers тоже требуют явного -c <init-name> — они не считаются 'main'.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

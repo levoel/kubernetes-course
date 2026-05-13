@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "18-crds-operators/03-admission-controllers",
+  "moduleId": "18-crds-operators",
+  "_meta": {
+    "idPrefix": "k8s-m18-03",
+    "description": "Use IDs: k8s-m18-03-q1, k8s-m18-03-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m18-03-q1",
+      "type": "multiple-choice",
+      "question": "Какова правильная очерёдность фаз API request на kube-apiserver?",
+      "options": [
+        { "id": "a", "text": "validation → authentication → admission → etcd" },
+        { "id": "b", "text": "authentication → authorization → mutating admission → schema validation → validating admission → etcd write" },
+        { "id": "c", "text": "etcd → admission → authentication" },
+        { "id": "d", "text": "authentication → mutating admission → authorization → validating admission → etcd" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный порядок: (1) Authentication — кто это? (mTLS, token, OIDC) → 401 если unknown. (2) Authorization — может ли делать verb=X на resource=Y? (RBAC) → 403 если no. (3) Mutating admission — все MutatingAdmissionWebhooks по очереди, плюс mutating ValidatingAdmissionPolicy (v1.32). Изменяет объект. (4) Schema validation — соответствие OpenAPI schema. (5) Validating admission — финальное yes/no после всех мутаций. Не изменяет. (6) Запись в etcd. Mutating ВСЕГДА до validating — это инвариант. Authentication до authorization — нельзя проверять права без identity. Admission после auth — нет смысла проверять admission анonymous request.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-03-q2",
+      "type": "multiple-choice",
+      "question": "Istio sidecar injection работает через какой механизм, и в какой момент в Pod-е появляется второй container?",
+      "options": [
+        { "id": "a", "text": "kubelet добавляет sidecar при запуске Pod" },
+        { "id": "b", "text": "Через MutatingAdmissionWebhook. Webhook регистрируется на namespace с label istio-injection=enabled. Когда kubectl create pod проходит admission, mutating webhook получает Pod object, возвращает JSON patch добавляющий container envoy, initContainer istio-init, и нужные volumes. apiserver применяет patch ДО записи в etcd. На диск пишется уже Pod с двумя containers — kubelet видит финальный объект и запускает оба" },
+        { "id": "c", "text": "Через CRD sidecar.istio.io" },
+        { "id": "d", "text": "Через DaemonSet, который патчит Pods после создания" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Sidecar injection — classic use case mutating admission webhook. Istio устанавливает MutatingWebhookConfiguration: namespaceSelector matchLabels istio-injection=enabled, rules на CREATE Pods. Webhook endpoint — Service в namespace istio-system, который обрабатывает AdmissionReview requests. Получив Pod, webhook генерирует JSON patch добавляющий: container 'istio-proxy' (Envoy), initContainer 'istio-init' (iptables setup), volumes для cert/secret. apiserver применяет patch — Pod в etcd уже имеет два containers. Это полностью прозрачно для kubelet, scheduler, controllers: они работают с уже-modified Pod. Sidecar injection НЕ происходит после создания — это нарушило бы immutability Pod spec. Истинная мутация — на admission phase, ДО записи.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-03-q3",
+      "type": "true-false",
+      "question": "ValidatingAdmissionPolicy (CEL-based) требует развёртывания отдельного webhook Service в кластере.",
+      "correctAnswer": false,
+      "explanation": "ValidatingAdmissionPolicy (VAP, GA в v1.30) — это IN-TREE evaluator в kube-apiserver. Никакого webhook Service не нужно: правила пишутся как CEL expressions прямо в манифесте VAP, и apiserver их интерпретирует встроенным CEL engine. Это преимущество перед webhook: нет network call, нет TLS caBundle, нет deployment/Pod, который может упасть, нет failurePolicy outage risk. Минусы — CEL менее мощный чем full programming language (нельзя вызвать external API, хранить state). Для простых policies (require labels, deny privileged, regex проверки) VAP — правильный выбор. Webhook нужен только для complex logic с external state.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-03-q4",
+      "type": "multiple-choice",
+      "question": "Validating webhook конфигурации имеет failurePolicy: Fail, registry на CREATE Deployments в любом namespace. Pod webhook упал (OOMKilled). Что произойдёт в кластере?",
+      "options": [
+        { "id": "a", "text": "Ничего, kubectl продолжает работать как раньше" },
+        { "id": "b", "text": "Все CREATE Deployments по всему кластеру блокируются — apiserver не может получить ответ от webhook (connection refused / timeout), и из-за failurePolicy: Fail возвращает 500 Internal Server Error: 'failed calling webhook'. CI/CD pipeline ломается, scaling stops, new workloads не создаются. Это classic outage scenario" },
+        { "id": "c", "text": "apiserver автоматически переключится на failurePolicy: Ignore" },
+        { "id": "d", "text": "Только default namespace affected" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это типичная катастрофа production: failurePolicy: Fail с упавшим webhook = блокировка всех matching requests. apiserver вызывает webhook через HTTPS, получает connection refused, и интерпретирует это как 'webhook не одобрил'. С Fail policy это означает reject. ВСЕ CREATE Deployment в кластере блокируются. Mitigations: (1) namespaceSelector обязательно — исключить kube-system, cert-manager, monitoring (иначе ловишь cycles при upgrade). (2) replicas: 3 для webhook Deployment с anti-affinity и PodDisruptionBudget. (3) failurePolicy: Ignore для non-critical policies (но опасно для security). (4) matchConditions с CEL prefilter — пропускать webhook через простые правила, чтобы он вызывался реже. (5) liveness/readiness probes, чтобы упавшие Pods исключались из Service endpoints. failurePolicy — самая важная настройка в webhook config, выбирать осознанно.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-03-q5",
+      "type": "multiple-choice",
+      "question": "Pod Security Standards (PSS) реализуется через что в Kubernetes v1.25+?",
+      "options": [
+        { "id": "a", "text": "Через PodSecurityPolicy (PSP) — deprecated, но всё ещё работает" },
+        { "id": "b", "text": "Через PodSecurity admission controller (built-in в kube-apiserver). Конфигурация — через labels namespace: pod-security.kubernetes.io/enforce=restricted|baseline|privileged + audit/warn levels. Это validating admission, проверяющий Pod spec против стандартных правил (privileged, runAsNonRoot, capabilities, etc). PSP удалён в v1.25" },
+        { "id": "c", "text": "Через OPA Gatekeeper — обязательная компонента" },
+        { "id": "d", "text": "Через RBAC верх с verbs: [restricted-pod-create]" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PSS — это набор стандартных уровней Pod security (privileged, baseline, restricted), описанных в K8s docs. Реализация — PodSecurity admission controller, встроенный в kube-apiserver с v1.23, GA в v1.25. Конфигурация — через labels namespace: enforce (block violations), audit (audit log), warn (warning в kubectl output). PSP (PodSecurityPolicy, старый механизм) был deprecated в v1.21 и УДАЛЕН в v1.25. PSA проще: нет CRD, нет RBAC headache, просто 3 уровня. Третьи стороны (Kyverno, OPA Gatekeeper) могут реализовывать более гранулярные policies, но PSA — baseline в каждом кластере и работает out-of-box.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

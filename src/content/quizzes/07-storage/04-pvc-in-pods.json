@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "07-storage/04-pvc-in-pods",
+  "moduleId": "07-storage",
+  "_meta": {
+    "idPrefix": "k8s-m07-04",
+    "description": "Use IDs: k8s-m07-04-q1, k8s-m07-04-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m07-04-q1",
+      "type": "multiple-choice",
+      "question": "Deployment с replicas: 3, PVC shared-data (ReadWriteOnce на EBS) указан в volumes. После apply один Pod Running, два других в ContainerCreating с Multi-Attach error. Какой fix наиболее correct для типичного stateful workload (БД)?",
+      "options": [
+        { "id": "a", "text": "Уменьшить replicas до 1 и закрыть тикет" },
+        { "id": "b", "text": "Заменить Deployment на StatefulSet с volumeClaimTemplates — каждый Pod получит свой собственный PVC (data-app-0, data-app-1, data-app-2), это корректная модель для stateful workloads" },
+        { "id": "c", "text": "Изменить SC accessModes на RWX — EBS не поддерживает RWX, но можно forced через annotation" },
+        { "id": "d", "text": "Добавить podAntiAffinity, чтобы все Pods шедулились на одну node — тогда RWO будет работать" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "RWO storage на block backends (EBS, GCP PD, Azure Disk) поддерживает mount только с одной node. Когда 3 Pod-а Deployment-а пытаются использовать один PVC с разных nodes — два получают Multi-Attach error. Самое правильное решение для stateful workloads — StatefulSet с volumeClaimTemplates: каждому Pod-у создаётся свой PVC (data-app-0, data-app-1, data-app-2), каждый имеет независимый storage, никаких конфликтов. Это корректная модель для БД, message brokers, любого cluster software. Вариант (a) уменьшить replicas — не масштабируется, нет HA. Вариант (c) принуждать RWX на EBS — это не работает, EBS физически не поддерживает RWX (нужен EFS или другая FS). Вариант (d) podAntiAffinity на одну node — наоборот, нужно affinity (а не anti-affinity), и это анти-паттерн: вся нагрузка на одну node, no HA, concurrent writes от 3 Pods в одну директорию = data corruption. StatefulSet — каноничный ответ.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-04-q2",
+      "type": "multiple-choice",
+      "question": "Когда полезен volumeMount с subPath, и какое поведение subPath применительно к ConfigMap mount-у уникально?",
+      "options": [
+        { "id": "a", "text": "subPath нужен только для performance optimization" },
+        { "id": "b", "text": "subPath позволяет монтировать sub-directory volume в Pod вместо всего volume; для ConfigMap subPath даёт возможность смонтировать ОДИН файл (например, /etc/nginx/nginx.conf) не overwrite-я остальной директории — но kubelet НЕ обновляет такой файл при изменении ConfigMap (в отличие от полного mount без subPath)" },
+        { "id": "c", "text": "subPath применим только к PVC, не к ConfigMap/Secret" },
+        { "id": "d", "text": "subPath заменяет volumeClaimTemplates в StatefulSet" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "subPath имеет два основных use case. (1) Разделение одного volume между mount points: один PVC может быть смонтирован как /var/data (subPath: data) и /var/logs (subPath: logs) — useful если приложение хочет два логических раздела на одном physical volume. (2) Смонтировать ОДИН файл из ConfigMap или Secret без overwrite остального содержимого директории: классический пример — /etc/nginx/nginx.conf. Без subPath mount всего ConfigMap на /etc/nginx/nginx.conf сделал бы директорией mount-у, скрыв default include-ы /etc/nginx/conf.d/. С subPath: nginx.conf монтируется только сам файл. ВАЖНОЕ ограничение: subPath mount-ы НЕ обновляются kubelet-ом при изменении ConfigMap/Secret. Обычный (full) ConfigMap mount auto-updates через atomic symlink swap, subPath mount это bind mount файла — статичный. Если приложению нужна reload-on-change, либо не используйте subPath, либо реализуйте reload mechanism в приложении (SIGHUP / file watcher / re-read).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-04-q3",
+      "type": "true-false",
+      "question": "spec.securityContext.fsGroup: 2000 на Pod уровне приводит к recursive chown всех файлов в смонтированном volume на этот GID, что может быть медленно для больших volumes с миллионами файлов.",
+      "correctAnswer": true,
+      "explanation": "Это реальная проблема в production. fsGroup задаёт supplementary group ID для процессов в Pod-е, и kubelet перед стартом контейнера делает recursive chown -R :<fsgroup> + chmod g+rwX на всём volume. Цель — дать процессу (запущенному с non-root runAsUser) write access к volume. Но если volume имеет миллионы файлов (типично для БД с partitioning или приложений с large dataset), recursive chown занимает минуты, иногда десятки минут — Pod застревает в ContainerCreating, кажется что mount не работает. С v1.20+ есть fix: fsGroupChangePolicy: OnRootMismatch — kubelet делает recursive chown только если root volume не имеет правильного group; если уже OK — skip. Это значительно ускоряет старт. По умолчанию fsGroupChangePolicy: Always, что и приводит к проблеме. В production с большими volumes всегда устанавливайте OnRootMismatch (и убедитесь, что на первом старте permissions правильные). Альтернатива — initContainer с custom chown/chmod логикой.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-04-q4",
+      "type": "multiple-choice",
+      "question": "Что делает subPathExpr (с v1.17 GA) и какой типичный use case?",
+      "options": [
+        { "id": "a", "text": "Регулярное выражение для матчинга volume paths" },
+        { "id": "b", "text": "Версия subPath с env var expansion из downwardAPI: subPathExpr: $(POD_NAME) даёт каждому Pod-у свою sub-directory в shared volume; useful для DaemonSet или Deployment с RWX storage, где нужна логическая изоляция per-Pod без отдельного PVC" },
+        { "id": "c", "text": "Альтернатива volumeClaimTemplates в StatefulSet" },
+        { "id": "d", "text": "Subset PV, exposed как ephemeral volume" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "subPathExpr расширяет subPath тем, что значение может содержать env var references из downwardAPI. Pattern: env: [{name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}], затем volumeMounts: [{name: data, mountPath: /var/data, subPathExpr: $(POD_NAME)}]. Каждый Pod монтирует свою subdir: pod-a-1 → /var/data в реальности /<pv>/pod-a-1, pod-a-2 → /<pv>/pod-a-2. Use case: один RWX volume (NFS, EFS, CephFS) shared между всеми Pod-ами Deployment-а или DaemonSet-а, но каждому Pod-у нужна своя приватная директория для логов / cache / temp. Без subPathExpr пришлось бы либо создавать PVC на каждый Pod (через StatefulSet), либо application-level logic для разделения. Для большинства stateful workloads с РАЗНЫМ storage per replica — StatefulSet + volumeClaimTemplates всё-таки лучше (каждому свой PV, изоляция полная). subPathExpr — для случаев когда хочется именно shared volume с per-Pod subdir.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-04-q5",
+      "type": "multiple-choice",
+      "question": "На CKAD типовое задание: 'создайте Pod с image nginx, который монтирует PVC web-data в /usr/share/nginx/html'. Какой самый быстрый imperative-friendly способ?",
+      "options": [
+        { "id": "a", "text": "kubectl create pod web --image=nginx --volume=web-data:/usr/share/nginx/html (это работает в kubectl)" },
+        { "id": "b", "text": "kubectl run web --image=nginx --dry-run=client -o yaml > pod.yaml, отредактировать YAML добавив volumes и volumeMounts, потом kubectl apply -f pod.yaml (imperative scaffolding + manual edit — стандартный CKAD trick)" },
+        { "id": "c", "text": "kubectl run web --image=nginx --pvc=web-data --mount=/usr/share/nginx/html" },
+        { "id": "d", "text": "kubectl apply --pvc=web-data --pod=web --image=nginx" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "На CKAD большинство задач решается через 'kubectl run/create --dry-run=client -o yaml > file.yaml, потом edit, потом apply'. У kubectl нет flag-ов для добавления volumes/volumeMounts в `run` команде — это слишком сложная структура для CLI. Поэтому стандартный workflow: 1) kubectl run web --image=nginx --dry-run=client -o yaml > pod.yaml — получаем заготовку Pod YAML; 2) открываем в vim и добавляем spec.volumes (с persistentVolumeClaim.claimName: web-data) и spec.containers[0].volumeMounts (с name и mountPath); 3) kubectl apply -f pod.yaml. На экзамене важна скорость — этот pattern работает для большинства задач с volumes/configmaps/secrets/probes. Варианты (a, c, d) — придуманные flags, kubectl такого не умеет. (b) — реальный CKAD workflow. Альтернатива — иметь готовые YAML snippets в текстовом редакторе и copy-paste-ить (CKAD allows clipboard).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

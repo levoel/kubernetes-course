@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "14-security/03-rbac",
+  "moduleId": "14-security",
+  "_meta": {
+    "idPrefix": "k8s-m14-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m14-03-q1",
+      "type": "multiple-choice",
+      "question": "Нужно дать SA право читать Pods в трёх разных namespaces (dev, staging, production). Какой паттерн оптимален?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Одна ClusterRole с pods read + три RoleBinding'а в каждом namespace, ссылающиеся на эту ClusterRole."
+        },
+        {
+          "id": "b",
+          "text": "Один ClusterRoleBinding на cluster-admin."
+        },
+        {
+          "id": "c",
+          "text": "Три отдельных Role в каждом namespace + три RoleBinding'а — дублирование, но изолированность."
+        },
+        {
+          "id": "d",
+          "text": "ClusterRole + один ClusterRoleBinding (даст доступ во всех namespaces)."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Reuse-паттерн: ClusterRole определяет permissions один раз, RoleBinding в каждом namespace ограничивает scope. ClusterRoleBinding дал бы доступ во ВСЕХ namespaces (включая kube-system) — избыточно. Три отдельных Role — дублирование, тяжело поддерживать.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-03-q2",
+      "type": "multiple-choice",
+      "question": "Существующий RoleBinding ссылается на Role pod-reader. Хотим поменять ссылку на ClusterRole admin. kubectl edit прошёл? Что делать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Прошёл, изменение применилось мгновенно."
+        },
+        {
+          "id": "b",
+          "text": "Не прошёл — roleRef immutable. Нужно kubectl delete rolebinding NAME, затем kubectl create rolebinding с новым roleRef."
+        },
+        {
+          "id": "c",
+          "text": "Не прошёл — apiserver требует cluster-admin для изменения RoleBinding."
+        },
+        {
+          "id": "d",
+          "text": "Прошёл, но изменение применится через 24 часа из-за RBAC cache."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "roleRef в RoleBinding/ClusterRoleBinding — immutable. Это защита от silent privilege escalation: иначе attacker, имея edit на RoleBinding, мог бы переключить ссылку с маленькой Role на cluster-admin без видимых изменений в audit log. Решение — delete + create.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-03-q3",
+      "type": "multiple-choice",
+      "question": "ServiceAccount привязан к built-in ClusterRole view. Может ли он прочитать Secret в своём namespace?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да — view ClusterRole даёт read на все ресурсы namespace."
+        },
+        {
+          "id": "b",
+          "text": "Нет — built-in view ClusterRole намеренно исключает Secrets, чтобы view не был способом утечки credentials."
+        },
+        {
+          "id": "c",
+          "text": "Только если Secret имеет аннотацию rbac.kubernetes.io/auto-allow."
+        },
+        {
+          "id": "d",
+          "text": "Только если у SA дополнительно ClusterRoleBinding на secrets-reader."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Built-in view ClusterRole намеренно НЕ включает Secrets в свои rules. Это защита: иначе любая view-роль становится способом утечки credentials. Для чтения Secrets нужна отдельная Role с verbs get/list на resources: [secrets].",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-03-q4",
+      "type": "multiple-choice",
+      "question": "Как через kubectl проверить, может ли SA monitoring-sa в namespace obs читать Pods во всех namespaces?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl get pods --all-namespaces --user=monitoring-sa"
+        },
+        {
+          "id": "b",
+          "text": "kubectl auth check monitoring-sa pods read"
+        },
+        {
+          "id": "c",
+          "text": "kubectl auth can-i list pods --all-namespaces --as=system:serviceaccount:obs:monitoring-sa"
+        },
+        {
+          "id": "d",
+          "text": "kubectl describe sa monitoring-sa -n obs"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "kubectl auth can-i проверяет permissions. Формат --as для SA: system:serviceaccount:<namespace>:<sa-name>. Флаг -A или --all-namespaces — проверка cross-namespace. Если yes per-namespace, но no при -A — нужен ClusterRoleBinding, не RoleBinding.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-03-q5",
+      "type": "true-false",
+      "question": "RoleBinding может ссылаться на ClusterRole — это даёт permissions ClusterRole, но ограниченные namespace того RoleBinding.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Это полезный pattern: переиспользование ClusterRole в нескольких namespaces. Например, built-in ClusterRole view привязать через RoleBinding в production — дать read-only только в production. ClusterRoleBinding дал бы доступ во ВСЕХ namespaces.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

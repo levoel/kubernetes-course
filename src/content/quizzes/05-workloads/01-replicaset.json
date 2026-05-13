@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "05-workloads/01-replicaset",
+  "moduleId": "05-workloads",
+  "_meta": {
+    "idPrefix": "k8s-m05-01",
+    "description": "Use IDs: k8s-m05-01-q1, k8s-m05-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m05-01-q1",
+      "type": "multiple-choice",
+      "question": "Что произойдёт, если в манифесте ReplicaSet labels в spec.template.metadata.labels НЕ матчатся spec.selector?",
+      "options": [
+        { "id": "a", "text": "ReplicaSet будет создан, но Pods не создадутся — controller не сможет их найти" },
+        { "id": "b", "text": "API server отклонит создание ReplicaSet с ошибкой validation: 'selector does not match template labels'" },
+        { "id": "c", "text": "Selector автоматически переопределится на labels из template — это документированное поведение" },
+        { "id": "d", "text": "ReplicaSet будет создан, controller создаст Pods, но они сразу будут orphan" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "API server проводит валидацию при создании ReplicaSet: spec.selector ДОЛЖЕН быть подмножеством labels в spec.template.metadata.labels. Если это условие не выполнено — запрос отклоняется с ошибкой 'selector does not match template labels'. Это защитный механизм от очевидной ошибки: controller создавал бы Pods, которые сам же не мог найти через свой selector, что привело бы к бесконечному циклу 'нет Pods → создать → не вижу → создать ещё'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-01-q2",
+      "type": "multiple-choice",
+      "question": "Чем matchExpressions отличается от matchLabels в spec.selector?",
+      "options": [
+        { "id": "a", "text": "matchExpressions работает быстрее на больших кластерах — индексируется в etcd" },
+        { "id": "b", "text": "Это просто разные синтаксисы одного и того же; функционально идентичны" },
+        { "id": "c", "text": "matchLabels — equality-based (key=value), matchExpressions — set-based с операторами In/NotIn/Exists/DoesNotExist для более гибкой фильтрации" },
+        { "id": "d", "text": "matchExpressions требует cluster-admin привилегий, поэтому редко используется" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "matchLabels — простой словарь, где каждая пара key=value добавляется в AND-условие. matchExpressions — массив выражений, каждое с key, operator (In, NotIn, Exists, DoesNotExist) и values. Это даёт куда больше гибкости: 'tier in [frontend, backend]', 'env not in [debug]', 'legacy does not exist'. Можно использовать оба формата одновременно — они комбинируются по AND. Производительность одинаковая — оба индексируются через informer cache.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-01-q3",
+      "type": "true-false",
+      "question": "Если выполнить kubectl delete rs/web --cascade=orphan, ReplicaSet будет удалён, а его Pods продолжат работать без управляющего контроллера.",
+      "correctAnswer": true,
+      "explanation": "По умолчанию kubectl delete использует cascade=background — Pod-ы тоже удаляются (через garbage collector по ownerReferences). С флагом --cascade=orphan garbage collector не удаляет owned объекты — RS удаляется сразу, Pods остаются жить, но без управляющего контроллера: если один из них упадёт, новый не будет создан, scale тоже не работает. Это полезно когда нужно 'отсоединить' Pods от RS, например для миграции на другой controller.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-01-q4",
+      "type": "multiple-choice",
+      "question": "Администратор изменил через kubectl edit spec.selector существующего ReplicaSet с {app: web} на {app: web, version: v2}. Существующие 3 Pods имели label app=web. Что произойдёт в кластере?",
+      "options": [
+        { "id": "a", "text": "Существующие 3 Pods автоматически получат label version=v2 и продолжат управляться этим RS" },
+        { "id": "b", "text": "API server откатит изменение — selector в RS immutable" },
+        { "id": "c", "text": "Существующие 3 Pods останутся, но станут orphan; controller создаст ещё 3 новых Pods с правильными labels — итого 6 Pods в кластере" },
+        { "id": "d", "text": "Все существующие Pods будут удалены и заменены новыми с правильными labels" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "ReplicaSet связывает Pods через selector matching, а не через ownerReferences напрямую. Когда selector меняется, старые Pods перестают матчиться — для controller они становятся 'чужими' (хотя в их ownerReferences всё ещё ссылка на этот RS). Controller видит actual=0 owned Pods под новый selector и создаёт spec.replicas новых Pods из template (где labels правильные). Итого: 3 старых zombie + 3 новых = 6. Именно поэтому Deployment делает selector immutable — нельзя случайно создать такую ситуацию. В чистом RS — можно, и это распространённый источник ошибок.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-01-q5",
+      "type": "multiple-choice",
+      "question": "Почему в production не рекомендуется создавать ReplicaSet напрямую, и что использовать вместо?",
+      "options": [
+        { "id": "a", "text": "ReplicaSet deprecated с v1.20 и будет удалён в v1.30 — нужно мигрировать на ReplicaController" },
+        { "id": "b", "text": "ReplicaSet не поддерживает rolling update и не хранит revision history; следует использовать Deployment, который сам управляет ReplicaSet-ами и даёт rollout/rollback" },
+        { "id": "c", "text": "ReplicaSet работает медленнее Deployment из-за дополнительной watch-нагрузки" },
+        { "id": "d", "text": "ReplicaSet требует cluster-admin RBAC, а Deployment работает в namespace scope" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ReplicaSet даёт только базовую функциональность: гарантированное число replicas. Он НЕ умеет rolling update — если изменить template, controller просто меняет шаблон для будущих созданий, существующие Pods не пересоздаются. Также нет revision history — откатиться нельзя. Deployment под капотом создаёт ReplicaSet-ы (по одному на ревизию), реализует rolling update через постепенный scale up нового RS и scale down старого, хранит N последних ревизий для rollback. В 99% случаев нужен Deployment; прямое использование RS оправдано только для специфичных операторов, которые сами управляют ревизиями.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

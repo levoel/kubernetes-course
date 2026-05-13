@@ -1,0 +1,26 @@
+# Default deny: в namespace backend блокируем ВСЁ — и ingress, и egress.
+# Любая будущая разрешающая политика добавляет дырки в этот wall.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+  namespace: backend
+spec:
+  # пустой podSelector = все pods в namespace
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  # ingress / egress секций нет → нет разрешённых направлений
+---
+# То же самое — для database (никто не должен ходить в БД, кроме явно разрешённых)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

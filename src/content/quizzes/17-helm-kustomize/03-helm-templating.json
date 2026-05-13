@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "17-helm-kustomize/03-helm-templating",
+  "moduleId": "17-helm-kustomize",
+  "_meta": {
+    "idPrefix": "k8s-m17-03",
+    "description": "Use IDs: k8s-m17-03-q1, k8s-m17-03-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m17-03-q1",
+      "type": "multiple-choice",
+      "question": "Что делает выражение {{ toYaml .Values.resources | nindent 12 }} в Helm template, и что произойдёт, если убрать nindent?",
+      "options": [
+        { "id": "a", "text": "toYaml конвертирует map в YAML string. nindent 12 добавляет leading newline и indent 12 пробелов в каждой строке. Без nindent toYaml выводит YAML с indent 0 — он попадёт в template без отступов, ломая YAML структуру родителя ('mapping values are not allowed in this context')" },
+        { "id": "b", "text": "nindent — это просто косметика для красивого вывода, не влияет на функциональность" },
+        { "id": "c", "text": "toYaml уже добавляет правильные отступы, nindent опциональный" },
+        { "id": "d", "text": "Без nindent Helm автоматически использует indent 4" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Это критичный pattern в Helm templates. toYaml сериализует Go-map в YAML string с indent 0 (никаких leading отступов). Когда этот string подставляется в template, например, под spec.template.spec.containers[].resources — нужны 12 пробелов отступа, чтобы YAML структура была валидной. nindent N добавляет '\\n' + N пробелов в начало каждой строки результата. Без nindent — YAML структура поломается: indent от toYaml = 0, parent expects индент 12. Результат — invalid YAML, apiserver error на apply. Это самый частый source багов в helm charts.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-03-q2",
+      "type": "multiple-choice",
+      "question": "Helm chart с pre-upgrade hook, который выполняет ALTER TABLE users DROP COLUMN email. После upgrade обнаружили баг и сделали helm rollback. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Helm автоматически вызовет inverse migration (CREATE COLUMN) и восстановит схему" },
+        { "id": "b", "text": "Catastrophic failure. helm rollback восстанавливает manifests revision-а, но hooks НЕ tracked в release — никакого inverse migration не происходит. Старый код (revision-а до DROP) запускается, пытается читать email column — SQL error на каждом запросе. Fix: использовать expand-then-contract pattern — добавлять колонки, не удалять, миграции должны быть backward-compatible" },
+        { "id": "c", "text": "Helm выдаст error при rollback, потому что hooks были выполнены" },
+        { "id": "d", "text": "K8s сам откатит DB через PersistentVolume snapshot" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Hooks в Helm — это not tracked resources. helm get manifest не показывает hooks (если они не оставлены через delete-policy). helm rollback откатывает только rendered manifests target-ревизии, не запускает inverse hooks. Если pre-upgrade hook сделал DESTRUCTIVE изменение (DROP, RENAME) — после rollback приложение старой версии встретит схему новой версии и сломается. Solution: expand-then-contract pattern. (1) Expand: добавить новую колонку nullable — старый код игнорирует. (2) Code deploy: новый код использует. (3) Backfill: миграция данных. (4) Через несколько релизов (когда rollback target уже не использует старую) — contract: удалить старую колонку. Migrations через hooks ВСЕГДА должны быть idempotent + backward-compatible.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m17-03-q3",
+      "type": "multiple-choice",
+      "question": "В чём разница между {{ include 'mychart.labels' . }} и {{ template 'mychart.labels' . }} в Helm?",
+      "options": [
+        { "id": "a", "text": "Никакой, синонимы" },
+        { "id": "b", "text": "include — это функция, возвращает string (можно pipe в nindent/sha256sum/b64enc). template — это action, выводит результат сразу в output без возможности pipe. На practice всегда используй include, потому что чаще всего нужно postprocess result через nindent для правильного отступа" },
+        { "id": "c", "text": "template быстрее, include для backward compat" },
+        { "id": "d", "text": "include только для _helpers.tpl, template для регулярных templates" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Принципиальное различие в return value. template — это action: выполняет defined template и выводит результат сразу в output stream, не возвращая string. Pipe невозможен. include — это функция: вызывает defined template, возвращает результат как string, который можно pipe. Practical: 'labels: {{- include \"mychart.labels\" . | nindent 4 }}' работает, потому что include результат подаётся в nindent. С template такая конструкция не валидна. Best practice: всегда использовать include — он более flexible и поддерживает дальнейшую обработку.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-03-q4",
+      "type": "true-false",
+      "question": "Изменение значения в ConfigMap через helm upgrade автоматически вызывает rolling update Deployment-а, который mount-ит этот ConfigMap.",
+      "correctAnswer": false,
+      "explanation": "По умолчанию НЕТ. helm upgrade обновит ConfigMap (это просто kubectl apply на новые data). Deployment не знает о изменении и продолжает ссылаться на тот же ConfigMap name — pod template hash не меняется — нет rolling update. Pods продолжают использовать старые data (env vars cached в memory или mount-нутый старый snapshot файла). Solution: добавить annotation checksum/config в pod template (spec.template.metadata.annotations) с SHA256 от ConfigMap content: checksum/config: {{ include (print $.Template.BasePath \"/configmap.yaml\") . | sha256sum }}. При изменении content — hash меняется — pod template hash меняется — Deployment делает rolling update. Это стандартный pattern для всех Helm charts. В Kustomize это решается автоматически через configMapGenerator с hash suffix в имени.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-03-q5",
+      "type": "multiple-choice",
+      "question": "Имя файла templates/_helpers.tpl начинается с подчёркивания. Что произойдёт, если переименовать его в helpers.tpl?",
+      "options": [
+        { "id": "a", "text": "Ничего, имя не имеет значения" },
+        { "id": "b", "text": "Helm попытается отрендерить файл как K8s manifest. Поскольку файл содержит только define-блоки (которые сами по себе не выводят YAML), результат будет пустым. Helm может выдать warning 'manifest is empty' или ошибку. Convention: подчёркивание префикс — это служебный файл (helpers), Helm пропускает его при render-форе output для apply" },
+        { "id": "c", "text": "Все define-блоки перестанут работать" },
+        { "id": "d", "text": "Helm выдаст fatal error при helm install" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это convention Helm: файлы в templates/, имя которых начинается с _, помечаются как partial/helper и не рендерятся в output для apply. Они содержат define-блоки, которые вызываются через include из других templates. Если переименовать _helpers.tpl в helpers.tpl — Helm попытается отрендерить его как K8s manifest. Файл содержит только {{- define ... -}} ... {{- end -}} — это не выводит ничего в output. Результат — пустой манифест. Helm может выдать warning 'manifest is empty' или просто пропустить. Define-блоки продолжат работать корректно из любого другого template — они зарегистрированы globally при template processing.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

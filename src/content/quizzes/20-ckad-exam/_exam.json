@@ -1,0 +1,274 @@
+{
+  "lessonSlug": "20-ckad-exam/_exam",
+  "moduleId": "20-ckad-exam",
+  "_meta": {
+    "idPrefix": "k8s-m20-exam",
+    "description": "Final module exam: mini-CKAD, 18 questions covering all 19 previous modules. Domains: Design (20%), Deploy (20%), Observability (15%), Security (25%), Networking (20%). IDs: k8s-m20-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m20-exam-q1",
+      "type": "multiple-choice",
+      "question": "Pod в состоянии ImagePullBackOff. Откуда начать диагностику?",
+      "options": [
+        { "id": "a", "text": "kubectl logs pod — посмотреть логи container" },
+        { "id": "b", "text": "kubectl describe pod — Events секция покажет точную причину: ErrImagePull / ImagePullBackOff с конкретным image и ошибкой (404, unauthorized, network timeout)" },
+        { "id": "c", "text": "kubectl exec -it pod -- sh — зайти и проверить" },
+        { "id": "d", "text": "Перезапустить kubelet на ноде" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl describe pod — первая команда для image pull проблем. В Events секции kubelet пишет точную причину: 'Failed to pull image registry.io/app:v1: rpc error: code = NotFound (404)' для несуществующего image, 'unauthorized' для private registry без imagePullSecrets, 'connection timeout' для network. Container не запущен — logs пусты. exec невозможен — нет running container. Image pull ошибки разрешаются на этом уровне.",
+      "bloomLevel": "applied",
+      "domain": "Observability"
+    },
+    {
+      "id": "k8s-m20-exam-q2",
+      "type": "multiple-choice",
+      "question": "Какой workload resource гарантирует exactly ONE Pod выполнится до успешного завершения?",
+      "options": [
+        { "id": "a", "text": "Deployment" },
+        { "id": "b", "text": "Job с completions=1 (по умолчанию). Pod запускается, при exit code 0 Job помечен Complete. При ошибке retry до backoffLimit" },
+        { "id": "c", "text": "CronJob" },
+        { "id": "d", "text": "StatefulSet" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Job создан именно для одноразовых задач: миграция БД, batch обработка, init-job. completions=1 (default) — нужно одно успешное выполнение. parallelism=1 (default) — один Pod одновременно. backoffLimit=6 — до 6 попыток при failure. После success Pod остаётся в Completed (для логов), затем cleanup через TTL. CronJob — Jobs по расписанию. Deployment — long-running. StatefulSet — ordered stateful.",
+      "bloomLevel": "conceptual",
+      "domain": "Design"
+    },
+    {
+      "id": "k8s-m20-exam-q3",
+      "type": "multiple-choice",
+      "question": "Какой Service type необходим для доступа извне кластера на standard ports (80/443) с собственным IP?",
+      "options": [
+        { "id": "a", "text": "ClusterIP" },
+        { "id": "b", "text": "NodePort — назначает port из 30000-32767" },
+        { "id": "c", "text": "LoadBalancer — провижионит external IP через cloud provider или MetalLB" },
+        { "id": "d", "text": "ExternalName" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "LoadBalancer — создаёт Service с external IP (через cloud LB controller или MetalLB on-prem). Доступ на стандартных портах 80/443. NodePort — только высокие порты 30000-32767 и через node IP. ClusterIP — только внутрикластерно. ExternalName — DNS alias на внешний сервис. На bare metal без cloud — MetalLB обеспечивает LoadBalancer functionality.",
+      "bloomLevel": "conceptual",
+      "domain": "Networking"
+    },
+    {
+      "id": "k8s-m20-exam-q4",
+      "type": "multiple-choice",
+      "question": "ServiceAccount привязан к Pod через spec.serviceAccountName. Какой token mount-ит kubelet в Pod?",
+      "options": [
+        { "id": "a", "text": "Никакой — нужно явно создать Secret" },
+        { "id": "b", "text": "ServiceAccount token автоматически mount-ится в /var/run/secrets/kubernetes.io/serviceaccount/token. Используется приложением для аутентификации к API server" },
+        { "id": "c", "text": "Token хранится в env переменной KUBERNETES_TOKEN" },
+        { "id": "d", "text": "ServiceAccount нельзя привязать к Pod вручную" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubelet автоматически mount-ит projected SA token в /var/run/secrets/kubernetes.io/serviceaccount/. Файлы: token (JWT), ca.crt (cluster CA для TLS verification), namespace. Приложение читает token и использует в Authorization: Bearer header при запросах к kubernetes.default.svc. С K8s 1.24+ tokens — short-lived projected (auto-rotate), не legacy Secret. Если не нужен access к API — установите automountServiceAccountToken: false на Pod или SA для безопасности.",
+      "bloomLevel": "applied",
+      "domain": "Security"
+    },
+    {
+      "id": "k8s-m20-exam-q5",
+      "type": "multiple-choice",
+      "question": "ConfigMap mounted в Pod как volume без subPath. Вы обновили ConfigMap. Когда Pod увидит изменения?",
+      "options": [
+        { "id": "a", "text": "Мгновенно — kubelet полит ConfigMap в real-time" },
+        { "id": "b", "text": "В течение ~60-90 секунд — kubelet синхронизирует ConfigMap mounts по интервалу" },
+        { "id": "c", "text": "Никогда — нужен restart Pod" },
+        { "id": "d", "text": "Только после kubectl rollout restart deployment" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Без subPath kubelet синхронизирует ConfigMap files в Pod примерно каждые 60-90 секунд (зависит от sync period). После обновления ConfigMap kubelet переписывает файлы — приложение может re-read их (если поддерживает hot reload). С subPath — НЕ обновляется, fixed snapshot. Для config через env переменные (envFrom) — нужен restart, нет hot reload. Стандартная задача CKAD: предложить решение с auto-update — это volume без subPath.",
+      "bloomLevel": "applied",
+      "domain": "Design"
+    },
+    {
+      "id": "k8s-m20-exam-q6",
+      "type": "multiple-choice",
+      "question": "Pod упал с CrashLoopBackOff. Как посмотреть логи предыдущего instance container-а?",
+      "options": [
+        { "id": "a", "text": "kubectl logs pod-name --crashed" },
+        { "id": "b", "text": "kubectl logs pod-name --previous (или -p)" },
+        { "id": "c", "text": "kubectl get events --field-selector reason=Crashed" },
+        { "id": "d", "text": "kubectl rollback logs pod-name" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl logs <pod> --previous (или сокращённо -p) показывает stdout/stderr предыдущего instance container — ровно последнего перед текущим. Critical: kubelet хранит только ОДНУ previous копию. Если Pod упал, рестартовал, упал второй раз — оригинальные логи первого крэша ПОТЕРЯНЫ. При первом обнаружении CrashLoopBackOff: сразу kubectl logs <pod> -p > crash.log для сохранения.",
+      "bloomLevel": "applied",
+      "domain": "Observability"
+    },
+    {
+      "id": "k8s-m20-exam-q7",
+      "type": "multiple-choice",
+      "question": "Deployment имеет strategy.rollingUpdate.maxSurge=1 и maxUnavailable=0. Replicas=3. Сколько максимум Pod-ов будет существовать во время rollout?",
+      "options": [
+        { "id": "a", "text": "3 — всегда фиксировано" },
+        { "id": "b", "text": "4 — replicas + maxSurge. maxUnavailable=0 значит ни один старый Pod не убирается пока новый не Ready" },
+        { "id": "c", "text": "6 — двойное количество" },
+        { "id": "d", "text": "2 — на 1 меньше из-за maxUnavailable" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "maxSurge=1 — можно создать 1 дополнительный Pod сверх replicas. maxUnavailable=0 — нельзя убивать старые пока новые не Ready. Replicas=3 + maxSurge=1 = 4 максимум. Алгоритм: создаётся 1 новый (4 total: 3 old + 1 new). Когда new Ready — killing 1 old (3 total). Создаётся ещё 1 new (4 total: 2 old + 2 new). И так далее. Zero-downtime rollout. maxSurge=25% и maxUnavailable=25% — defaults.",
+      "bloomLevel": "applied",
+      "domain": "Deploy"
+    },
+    {
+      "id": "k8s-m20-exam-q8",
+      "type": "true-false",
+      "question": "Init containers в Pod выполняются параллельно с основными containers.",
+      "correctAnswer": false,
+      "explanation": "Нет, init containers выполняются ПОСЛЕДОВАТЕЛЬНО ДО запуска основных containers. Каждый init должен exit code 0 чтобы перейти к следующему. После всех init контейнеров запускаются main containers (параллельно). Если init container fails — Pod переходит в Init:CrashLoopBackOff и retry init. Логи init: kubectl logs <pod> -c <init-name>. Use cases: db migration, wait-for-service, fetch secrets, fix permissions on volumes.",
+      "bloomLevel": "conceptual",
+      "domain": "Design"
+    },
+    {
+      "id": "k8s-m20-exam-q9",
+      "type": "multiple-choice",
+      "question": "Pod имеет resources.requests.memory=512Mi, limits.memory=1Gi, cpu requests=100m, без limits. QoS class?",
+      "options": [
+        { "id": "a", "text": "Guaranteed" },
+        { "id": "b", "text": "Burstable — requests указаны, но не все ресурсы имеют requests=limits" },
+        { "id": "c", "text": "BestEffort" },
+        { "id": "d", "text": "Critical" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "QoS class определяется по правилам: (1) BestEffort — нет requests и нет limits для всех containers. (2) Guaranteed — для ВСЕХ containers и ВСЕХ ресурсов (memory, cpu) requests=limits. (3) Burstable — что угодно остальное. У нас memory has limits, cpu НЕ has limits — это Burstable. При OOM kill order: BestEffort first, потом Burstable (по oom_score_adj), Guaranteed last. Для production critical apps — Guaranteed для memory.",
+      "bloomLevel": "applied",
+      "domain": "Design"
+    },
+    {
+      "id": "k8s-m20-exam-q10",
+      "type": "multiple-choice",
+      "question": "NetworkPolicy с podSelector: {} в spec. Что это означает?",
+      "options": [
+        { "id": "a", "text": "Применяется только к Pod-ам без labels" },
+        { "id": "b", "text": "Применяется ко ВСЕМ Pod-ам в namespace — empty selector = match all" },
+        { "id": "c", "text": "Не применяется ни к каким Pod-ам" },
+        { "id": "d", "text": "Применяется только к kube-system Pod-ам" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "podSelector: {} (empty matchLabels) — selects ALL pods в namespace где applied policy. Это часто используется для default deny: NetworkPolicy с podSelector: {} и policyTypes: [Ingress] (без ingress rules) — блокирует весь incoming трафик ко всем Pods в namespace. Для default deny egress: podSelector: {} + policyTypes: [Egress] без egress rules. Базовый pattern security: deny all by default, разрешить конкретные через дополнительные policies.",
+      "bloomLevel": "applied",
+      "domain": "Security"
+    },
+    {
+      "id": "k8s-m20-exam-q11",
+      "type": "multiple-choice",
+      "question": "Role позволяет get/list/watch pods в namespace 'team-a'. RoleBinding привязывает её к SA 'ci-bot' в namespace 'team-b'. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "SA получит permissions на pods в team-a" },
+        { "id": "b", "text": "Ничего — RoleBinding должна быть в том же namespace что и Role" },
+        { "id": "c", "text": "RoleBinding создаст cross-namespace permissions" },
+        { "id": "d", "text": "kubectl выдаст ошибку при apply" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Role работает только в своём namespace, RoleBinding должна быть в том же namespace что и Role. RoleBinding в team-b с reference на Role в team-a — это invalid (Role не существует в team-b namespace). Чтобы дать SA из team-b доступ к pods в team-a: создать Role в team-a, RoleBinding в team-a с subjects ServiceAccount в namespace team-b. Альтернатива: ClusterRole + RoleBinding для namespace-scoped permissions с cluster-wide определением Role.",
+      "bloomLevel": "applied",
+      "domain": "Security"
+    },
+    {
+      "id": "k8s-m20-exam-q12",
+      "type": "multiple-choice",
+      "question": "Pod имеет readinessProbe failing. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Pod удаляется и пересоздаётся" },
+        { "id": "b", "text": "Container restart-ится" },
+        { "id": "c", "text": "Pod снимается из Service endpoints — не получает трафик. Pod продолжает существовать в Running состоянии" },
+        { "id": "d", "text": "Pod помечается как Failed" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "readinessProbe управляет membership в Service endpoints. Failing readiness → Pod IP removed from endpoints → Service не направляет трафик. Pod остаётся Running, container не restarted. Это для temporary unhealthy state (load spike, warming cache). livenessProbe — для restart (kubelet kill+create new container). startupProbe — disable других probes до первого success (для slow startup apps). Common mistake: использовать liveness для load-based когда нужен readiness.",
+      "bloomLevel": "applied",
+      "domain": "Deploy"
+    },
+    {
+      "id": "k8s-m20-exam-q13",
+      "type": "multiple-choice",
+      "question": "Helm chart упаковывает приложение. Команда установки в namespace 'prod' с values override?",
+      "options": [
+        { "id": "a", "text": "helm install --namespace=prod -f values.yaml my-app ./chart" },
+        { "id": "b", "text": "helm install my-app ./chart -n prod -f values-prod.yaml" },
+        { "id": "c", "text": "helm apply my-app ./chart --namespace prod" },
+        { "id": "d", "text": "helm deploy my-app ./chart -n prod" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "helm install <release-name> <chart-path> -n <namespace> -f <values-file>. Release name — обязательный позиционный аргумент. -n flag для namespace (или --namespace=). -f для дополнительных values file поверх default values.yaml. --create-namespace создаст namespace если его нет. helm install не имеет 'apply' или 'deploy' subcommands. Update: helm upgrade my-app ./chart -n prod -f values-prod.yaml.",
+      "bloomLevel": "applied",
+      "domain": "Deploy"
+    },
+    {
+      "id": "k8s-m20-exam-q14",
+      "type": "multiple-choice",
+      "question": "SecurityContext: privileged=false, allowPrivilegeEscalation=false, capabilities drop ['ALL'], readOnlyRootFilesystem=true. Что это даёт?",
+      "options": [
+        { "id": "a", "text": "Standard CKAD security baseline" },
+        { "id": "b", "text": "Минимальная attack surface: container не может escalate privileges, без capabilities (даже basic Linux), filesystem readonly. Это restricted Pod Security Standard." },
+        { "id": "c", "text": "Privileged container — может всё" },
+        { "id": "d", "text": "Это invalid combination" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это полный hardening: privileged=false (no host access), allowPrivilegeEscalation=false (no setuid), drop ALL capabilities (даже CHOWN, KILL не доступны — приложение не может изменить ownership файлов или kill процессов вне себя), readOnlyRootFilesystem=true (file write только в volume mounts). Соответствует Pod Security Standard 'restricted' — самый строгий уровень. Для applications которые работают как non-root и не нуждаются в специальных capabilities.",
+      "bloomLevel": "analytical",
+      "domain": "Security"
+    },
+    {
+      "id": "k8s-m20-exam-q15",
+      "type": "multiple-choice",
+      "question": "Ingress с rule: host=example.com, path=/api → service api-svc:8080. Запрос на example.com/api/users направится куда?",
+      "options": [
+        { "id": "a", "text": "На api-svc:8080/api/users по умолчанию" },
+        { "id": "b", "text": "На api-svc:8080/api/users — зависит от pathType: Prefix (default) сохраняет path, ImplementationSpecific позволяет ingress controller решать" },
+        { "id": "c", "text": "На api-svc:8080/users — Ingress всегда strips prefix" },
+        { "id": "d", "text": "404 — path не точно совпадает с /api" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "pathType: Prefix (default в современных K8s) — path как prefix, передаётся целиком backend. example.com/api/users → api-svc:8080/api/users. pathType: Exact — точное соответствие, /api/users не match с rule /api. Для stripping prefix используются annotations конкретного ingress controller, например nginx.ingress.kubernetes.io/rewrite-target. ImplementationSpecific (deprecated) — behavior зависит от controller. На CKAD используйте Prefix.",
+      "bloomLevel": "applied",
+      "domain": "Networking"
+    },
+    {
+      "id": "k8s-m20-exam-q16",
+      "type": "multiple-choice",
+      "question": "Multi-container Pod: container A пишет в /shared/data.log, container B читает. Какой volume type подходит?",
+      "options": [
+        { "id": "a", "text": "PersistentVolumeClaim — для shared storage" },
+        { "id": "b", "text": "emptyDir — общий tmpfs-подобный volume жизнью с Pod. Идеально для inter-container sharing внутри одного Pod" },
+        { "id": "c", "text": "hostPath — mount от ноды" },
+        { "id": "d", "text": "secret — для shared конфигов" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "emptyDir — стандартное решение для shared volume между containers одного Pod. Создаётся при scheduling Pod, удаляется при удалении Pod (НЕ при restart container). Хранится на ноде (disk или RAM с emptyDir.medium=Memory). Use cases: log collector sidecar (app пишет /shared/log, sidecar читает и отправляет в Loki), shared cache между containers, scratch space. PVC — для persistent data, не для intra-Pod sharing.",
+      "bloomLevel": "applied",
+      "domain": "Design"
+    },
+    {
+      "id": "k8s-m20-exam-q17",
+      "type": "multiple-choice",
+      "question": "kubectl debug -it my-pod --image=nicolaka/netshoot --target=app. Что это делает?",
+      "options": [
+        { "id": "a", "text": "Создаёт новый Pod в debug режиме" },
+        { "id": "b", "text": "Подсаживает ephemeral container с netshoot tools в running Pod, shared PID namespace с container 'app'. Позволяет ps aux, tcpdump, dig — без restart Pod" },
+        { "id": "c", "text": "Удаляет my-pod и создаёт новый с netshoot image" },
+        { "id": "d", "text": "Это invalid команда" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl debug добавляет ephemeral container в running Pod БЕЗ перезапуска. --image=nicolaka/netshoot — image с network tools. --target=app shares PID namespace с container 'app' — теперь ps aux показывает процессы app, можно strace их. Network namespace всегда shared в Pod — netshoot имеет доступ к localhost app. Идеально для debugging distroless images где нет shell. После сессии — ephemeral container остаётся в Pod definition (kubectl get pod -o yaml).",
+      "bloomLevel": "applied",
+      "domain": "Observability"
+    },
+    {
+      "id": "k8s-m20-exam-q18",
+      "type": "multiple-choice",
+      "question": "На CKAD вы получили задачу с указанием context k8s и namespace web. Что выполнить ПЕРЕД любым действием?",
+      "options": [
+        { "id": "a", "text": "kubectl get pods" },
+        { "id": "b", "text": "kubectl config use-context k8s && kubectl config set-context --current --namespace=web" },
+        { "id": "c", "text": "kubectl create namespace web" },
+        { "id": "d", "text": "kubectl version" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Каждая задача CKAD начинается с context (и часто namespace) — это must-do первое действие. kubectl config use-context k8s переключает на нужный кластер. kubectl config set-context --current --namespace=web устанавливает default namespace для текущего context. Без switch — ответите в неправильном кластере, проверяющий скрипт не найдёт ресурс — 0 баллов. Verification: kubectl config current-context и kubectl config view --minify | grep namespace.",
+      "bloomLevel": "applied",
+      "domain": "Strategy"
+    }
+  ]
+}

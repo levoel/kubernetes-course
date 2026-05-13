@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "08-services-networking/05-service-discovery-patterns",
+  "moduleId": "08-services-networking",
+  "_meta": {
+    "idPrefix": "k8s-m08-05",
+    "description": "Use IDs: k8s-m08-05-q1, k8s-m08-05-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m08-05-q1",
+      "type": "multiple-choice",
+      "question": "Pod создан в namespace `app`. После этого создан Service `cache` в том же namespace. Почему в env Pod-а нет переменной `CACHE_SERVICE_HOST`?",
+      "options": [
+        { "id": "a", "text": "Имя Service слишком короткое — нужно минимум 5 символов" },
+        { "id": "b", "text": "Env vars Service-ов фиксируются на момент создания Pod-а. Service `cache` создан ПОСЛЕ Pod-а — kubelet уже не инжектит env vars в существующий Pod. Нужно пересоздать Pod либо использовать DNS-based discovery (Pod может писать `cache:port` через CoreDNS)" },
+        { "id": "c", "text": "Service должен быть NodePort для env vars" },
+        { "id": "d", "text": "Env vars Services отключены по умолчанию с v1.20" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubelet инжектит env vars для всех Services, существующих в namespace **на момент создания Pod**. Если Service создан после — env vars НЕ появляются автоматически (только пересоздание Pod-а это исправит). Это **race condition**, и одна из основных причин, почему env-vars discovery считается legacy и не рекомендуется. DNS-based discovery — динамический: Pod может в любой момент сделать DNS query на `cache.app.svc.cluster.local` и получить ClusterIP, независимо от порядка создания. Это работает потому что CoreDNS watch-ит Services в реальном времени.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-05-q2",
+      "type": "multiple-choice",
+      "question": "В production видно: gRPC сервис на 10 backend Pods, ClusterIP Service. Мониторинг показывает 1 Pod получает 95% RPS, остальные простаивают. Лучшее решение?",
+      "options": [
+        { "id": "a", "text": "Увеличить число replicas — добавить ещё backends" },
+        { "id": "b", "text": "Использовать headless service (clusterIP: None) + grpc client с lb_policy=round_robin. Клиент через DNS получит все Pod IPs и сделает client-side L7 load balancing — каждый RPC может попасть на любой backend, не на одно фиксированное TCP-соединение" },
+        { "id": "c", "text": "Поставить NodePort вместо ClusterIP" },
+        { "id": "d", "text": "Включить sessionAffinity: ClientIP" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это классическая gRPC + ClusterIP проблема. gRPC использует HTTP/2 с long-lived TCP. kube-proxy балансит на L4: выбирает endpoint при connect, дальше всё через одно соединение → один Pod. Решения: (1) **Headless service** — DNS возвращает все Pod IPs, gRPC client сам делает L7 balancing (round_robin policy для grpc-python/grpc-go). Каждый RPC может попасть на любой backend через разные TCP-соединения. (2) Service mesh (Istio, Linkerd) — sidecar делает L7 LB. (3) Hack — настроить keepalive с периодическим reconnect. Увеличение replicas не помогает — проблема в распределении, а не в количестве. sessionAffinity усугубит — закрепит клиента на одном Pod ещё сильнее. NodePort не меняет балансировку.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-05-q3",
+      "type": "true-false",
+      "question": "ExternalName Service может делать port translation (например, Service на порту 80 → external endpoint на порту 8080).",
+      "correctAnswer": false,
+      "explanation": "ExternalName — это чисто DNS CNAME alias. CoreDNS возвращает CNAME `<service>.svc.cluster.local → externalName`, и всё. Никакого port mapping, никакого proxy, никакого TCP-уровня. Клиент пишет на `prod-db:5432` → DNS возвращает `my-db.example.com` → клиент сам коннектится на `my-db.example.com:5432`. Если внешний сервис на другом порту — приложение должно использовать тот порт. Для port translation на external endpoint нужен другой подход: Service без selector + manual Endpoints объект с external IP и нужным portом. Тогда kube-proxy создаст ClusterIP и сделает DNAT на external:port.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-05-q4",
+      "type": "multiple-choice",
+      "question": "В каком сценарии лучше всего подходит headless service вместо обычного ClusterIP?",
+      "options": [
+        { "id": "a", "text": "Stateless HTTP API с REST endpoint и десятками клиентов" },
+        { "id": "b", "text": "StatefulSet database cluster, где приложению нужно адресоваться к конкретным Pod-ам по имени (primary vs replicas)" },
+        { "id": "c", "text": "Любой web-сервис в production" },
+        { "id": "d", "text": "Для NodePort external exposure" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Headless service хорош когда: (1) **StatefulSet с named pods** — приложение знает что primary это `db-0.db`, replicas — `db-1.db`, `db-2.db`. Эти имена работают только с headless service в combination with StatefulSet. (2) **gRPC clients с client-side LB** — нужны все Pod IPs для round-robin. (3) **Peer-to-peer apps** (Cassandra, Elasticsearch) — Pod-ы должны видеть друг друга. (4) **External clients со своим LB**. Stateless REST API лучше с ClusterIP — kube-proxy балансит TCP connect-ы равномерно, не надо думать о DNS-caching клиента. NodePort exposure требует обычного Service с типом NodePort/LoadBalancer — headless здесь не нужен.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-05-q5",
+      "type": "multiple-choice",
+      "question": "В чём роль sidecar proxy в service mesh (Istio Envoy, Linkerd2-proxy) с точки зрения service discovery?",
+      "options": [
+        { "id": "a", "text": "Sidecar полностью заменяет kube-proxy и записывает свои iptables-правила на ноду" },
+        { "id": "b", "text": "Sidecar перехватывает весь трафик Pod-а через iptables redirect внутри Pod-а. Делает L7 load balancing (понимает gRPC/HTTP/2 — может балансить отдельные RPC внутри одного TCP), mTLS, retries, circuit breaking. ClusterIP всё ещё используется как DNS-имя, но фактическое решение о backend принимает sidecar" },
+        { "id": "c", "text": "Sidecar — это только metrics collector, не влияет на routing" },
+        { "id": "d", "text": "Sidecar заменяет CoreDNS — у каждого Pod собственный DNS" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Service mesh добавляет sidecar (Envoy в Istio, linkerd2-proxy в Linkerd) рядом с каждым Pod application container. iptables-правила внутри Pod (через init container istio-init) redirect-ят весь ingress/egress трафик через sidecar. Sidecar разбирает L7 протокол (HTTP/1.1, HTTP/2, gRPC), может балансить **запросы внутри одного TCP-соединения** на разные backends — это решает gRPC ClusterIP проблему. Также: mTLS между sidecars автоматически, retries, timeouts, circuit breakers, observability (latency, RPS на L7). DNS остаётся CoreDNS, ClusterIP остаётся kube-proxy для базовых операций. kube-proxy НЕ заменяется (если только не Istio с ambient mode без sidecars). Это надстройка над сетевой моделью K8s.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

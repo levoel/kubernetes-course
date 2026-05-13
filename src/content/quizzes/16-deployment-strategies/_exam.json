@@ -1,0 +1,150 @@
+{
+  "lessonSlug": "16-deployment-strategies/_exam",
+  "moduleId": "16-deployment-strategies",
+  "_meta": {
+    "idPrefix": "k8s-m16-exam",
+    "description": "Module-wide exam: 10 hard questions covering all lessons. IDs: k8s-m16-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m16-exam-q1",
+      "type": "multiple-choice",
+      "question": "Deployment с replicas=20, maxSurge=25%, maxUnavailable=10%. Меняем image. Какие math-инварианты controller поддерживает во время rolling update?",
+      "options": [
+        { "id": "a", "text": "Pod count <= 25, Available count >= 18 (maxSurge=ceil(20*0.25)=5, maxUnavailable=floor(20*0.10)=2)" },
+        { "id": "b", "text": "Pod count <= 22, Available count >= 18 — оба ceil" },
+        { "id": "c", "text": "Pod count <= 25, Available count >= 20 — Available никогда не падает" },
+        { "id": "d", "text": "Pod count <= 20 + 25 + 10 = 55, Available >= 20" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Формула: maxSurge — ceil(replicas * percentage) = ceil(20*0.25) = 5. maxUnavailable — floor(replicas * percentage) = floor(20*0.10) = 2. Pod count (всего старых + новых) <= replicas + maxSurge = 20+5 = 25. Available count >= replicas - maxUnavailable = 20-2 = 18. Controller балансирует scale-up нового RS и scale-down старого RS, чтобы оба инварианта удовлетворялись. Заметь разные округления: ceil для maxSurge (мы хотим хоть какой-то surge для no-downtime), floor для maxUnavailable (мы хотим минимум доступности).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-exam-q2",
+      "type": "multiple-choice",
+      "question": "Deployment.spec.template содержит ConfigMap reference через envFrom. ConfigMap изменили. Что нужно сделать, чтобы Pods прочитали новый ConfigMap?",
+      "options": [
+        { "id": "a", "text": "Изменение ConfigMap автоматически триггерит rolling update Deployment" },
+        { "id": "b", "text": "Нужно явно kubectl rollout restart deploy/<name> — он добавляет annotation kubectl.kubernetes.io/restartedAt=<timestamp> в spec.template, это triggers новый pod-template-hash и rolling update. Альтернатива: hashing annotation от ConfigMap content (Helm pattern: annotations: checksum/config: '{{ include ... }}')" },
+        { "id": "c", "text": "Изменения ConfigMap проявляются автоматически в течение kubelet sync period (~60s) — нужно подождать" },
+        { "id": "d", "text": "Удалить Pods вручную через kubectl delete pods" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ConfigMap через envFrom загружается в env-vars Pod-а при старте. Контейнер не watch-ит ConfigMap — environment variables fixed на жизнь Pod. Изменение ConfigMap НЕ триггерит rolling update Deployment-а — controller не watches related ConfigMap-ы. Решения: (1) kubectl rollout restart deploy/X — добавляет annotation restartedAt в template, triggers новый RS, rolling update. (2) Helm chart pattern: annotations: checksum/config: {{ include 'helpers.tpl.configmap' . | sha256sum }} — hash содержимого ConfigMap в template. При изменении ConfigMap hash меняется → template меняется → автоматический rolling update. (3) Mounted ConfigMap volumes автоматически обновляются (TTL ~60s), но env-vars нет.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-exam-q3",
+      "type": "multiple-choice",
+      "question": "Blue-green setup: web-blue (3 Pods, v1), web-green (3 Pods, v2), Service web с selector {app: web, version: blue}. Делаешь kubectl patch svc web -p '{\"spec\":{\"selector\":{\"app\":\"web\",\"version\":\"green\"}}}'. Через 0.5 секунды клиент делает запрос — какой Pod ответит?",
+      "options": [
+        { "id": "a", "text": "Гарантировано blue — изменения распространяются медленно" },
+        { "id": "b", "text": "Гарантировано green — patch atomic" },
+        { "id": "c", "text": "Зависит от propagation: EndpointSlice controller замечает изменение Service.selector → пересчитывает endpoints (новый список = green Pods). kube-proxy на каждой ноде получает endpoint update через watch → обновляет iptables/IPVS rules. Это занимает 100-500ms. В этот gap клиент может попасть либо на blue (старые правила), либо на green (новые правила) — race condition" },
+        { "id": "d", "text": "Connection refused — Service временно недоступен" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Switch не мгновенный. Propagation chain: (1) kubectl patch — apiserver updates Service в etcd. (2) EndpointSlice controller (контролер в kube-controller-manager) watches Service — замечает selector change. Пересчитывает endpoints — теперь там IPs green Pod-ов. Updates EndpointSlice. (3) kube-proxy на каждой ноде watches EndpointSlice — замечает изменение. Updates iptables (iptables mode) или IPVS rules. (4) Существующие TCP connections к blue Pod-ам продолжают работать (iptables rules не destroy connections), но новые TCP handshakes идут к green. На 100-500ms gap новые запросы могут попасть на любую сторону. Production: терпимо для blue-green, потому что оба Pods работают (просто старая версия). Critical для service-mesh-mediated switches.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-exam-q4",
+      "type": "multiple-choice",
+      "question": "spec.progressDeadlineSeconds=300, image new-version имеет bug — readiness probe всегда fails. Что произойдёт через 300 секунд?",
+      "options": [
+        { "id": "a", "text": "Controller автоматически rollback на предыдущую версию" },
+        { "id": "b", "text": "Pods убиваются автоматически" },
+        { "id": "c", "text": "Deployment.status.conditions[type=Progressing].status=False, reason=ProgressDeadlineExceeded. Старые Pods продолжают работать (controller не убивает их, surge защищает availability). Новые Pods в NotReady — endpoints их не включают, трафик не идёт. Sleep deployment. kubectl rollout status вернёт non-zero exit code → CI/CD должна сама rollback (kubectl rollout undo)" },
+        { "id": "d", "text": "Все Pods (старые + новые) удаляются" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "progressDeadlineSeconds — это TIMEOUT, не automatic rollback. После истечения: (1) Deployment.status.conditions[type=Progressing].status=False, reason=ProgressDeadlineExceeded. (2) Controller не делает дальнейших действий — не убивает старые Pods (они защищают availability), не создаёт новых (они не становятся ready). (3) Новые Pods (NotReady) не попадают в Service endpoints — трафик идёт только на старые. Production-стабильность сохранена. (4) kubectl rollout status deploy/X exits with code != 0 — CI/CD скрипт должен это поймать и сделать kubectl rollout undo deploy/X. K8s НЕ делает auto-rollback — это responsibility CI/CD пайплайна. Pattern: kubectl rollout status --timeout=5m || kubectl rollout undo deploy/X.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-exam-q5",
+      "type": "multiple-choice",
+      "question": "kubectl rollout history deploy/web показывает 15 ревизий. spec.revisionHistoryLimit=10. Какие revisions можно использовать для rollback?",
+      "options": [
+        { "id": "a", "text": "Все 15 — controller сохраняет в etcd независимо от лимита" },
+        { "id": "b", "text": "Последние 10 — старые 5 RS уже удалены, на них rollback невозможен (error: unable to find specified revision). История revision-номеров может содержать пропуски" },
+        { "id": "c", "text": "Только последняя — после нескольких update остальные забываются" },
+        { "id": "d", "text": "Любую кроме текущей" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "revisionHistoryLimit=10 означает controller хранит МАКСИМУМ 10 старых RS с replicas=0. Когда добавляется 11-й, самый старый удаляется. kubectl rollout history показывает ревизии на основе сохранённых RS — если RS удалён, ревизия не показывается. На kubectl rollout undo --to-revision=N controller ищет RS с этой ревизией; если удалён — error 'unable to find specified revision'. Номера ревизий могут содержать пропуски (например, ревизии 6, 7, 8, ... 15 — ревизии 1-5 удалены вместе с их RS). Production: balance — revisionHistoryLimit=3-5 типично, default 10 — для dev. revisionHistoryLimit=0 — rollback невозможен вообще.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-exam-q6",
+      "type": "multiple-choice",
+      "question": "PostgreSQL Deployment с RWO PVC и replicas=1. Strategy=RollingUpdate (default), maxSurge=25%, maxUnavailable=25%. Что вычислится из 25% для replicas=1 и что произойдёт при kubectl set image?",
+      "options": [
+        { "id": "a", "text": "maxSurge=ceil(1*0.25)=1, maxUnavailable=floor(1*0.25)=0. Controller хочет создать 1 surge Pod. Если scheduler разместит на ДРУГОЙ ноде — Multi-Attach error (RWO PVC уже on старой ноде). Rollout висит до progressDeadlineSeconds. Нужно или Recreate strategy, или nodeAffinity к одной ноде" },
+        { "id": "b", "text": "maxSurge=0, maxUnavailable=0 — оба округляются вниз — rollout deadlock сразу" },
+        { "id": "c", "text": "maxSurge=1, maxUnavailable=1 — старый Pod убивается, потом создаётся новый — работает нормально" },
+        { "id": "d", "text": "Default 25% игнорируется для replicas=1, используется absolute values" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "maxSurge всегда ceil (мы хотим хоть какой-то surge для no-downtime интента) → ceil(1*0.25)=1. maxUnavailable всегда floor (мы хотим минимум availability) → floor(1*0.25)=0. Это означает: controller хочет создать 1 surge Pod (всего станет 2), ждать ready, потом убить старый. Но RWO PVC прикреплена к старой ноде. Если scheduler ставит новый Pod на другую ноду — FailedAttachVolume, Pending. maxUnavailable=0 запрещает убить старый → deadlock. Решения: (1) spec.strategy.type=Recreate — старый убивается до создания нового. (2) Affinity к одной ноде. (3) Если возможно — switch storage на RWX (CephFS, NFS, EFS).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-exam-q7",
+      "type": "multiple-choice",
+      "question": "Canary через 9 stable + 1 canary за одним Service. Хочешь увеличить canary до 25% трафика. Какой шаг replicas reach exactly 25%?",
+      "options": [
+        { "id": "a", "text": "9 stable + 3 canary = 25% canary (3/12)" },
+        { "id": "b", "text": "9 stable + 2 canary = 25% (2/11 ≈ 18.2%)" },
+        { "id": "c", "text": "10 stable + 3 canary = 25% (3/13 ≈ 23.1%)" },
+        { "id": "d", "text": "5 stable + 5 canary = 25% (5/10 = 50%)" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Точно 25%: 3/(9+3) = 3/12 = 0.25. Любая другая комбинация даст не ровно 25%. Это иллюстрирует ограничение native canary — точные fractions требуют конкретных целочисленных ratios. Без Service Mesh: 10% = 1/(N+1) с N=9, 25% = 3/(M+3) с M=9, 50% = 5/(K+5) с K=5. Между ratios прыжки дискретные. Через Service Mesh (Istio VirtualService weight: 75/25) — точное любое значение независимо от replicas. Production canary: настоящие numbers подгоняются под available Pods и target percent; обычно используют steps 10/25/50/100 как 'круглые' для replicas.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-exam-q8",
+      "type": "multiple-choice",
+      "question": "Deployment с readinessProbe (HTTP /healthz, initialDelaySeconds=10, periodSeconds=5, failureThreshold=3). Контейнер запускается за 2 секунды, /healthz отвечает 200 с момента запуска. Когда Pod становится Available (для rolling update controller)?",
+      "options": [
+        { "id": "a", "text": "Через 2 секунды — когда контейнер запустился" },
+        { "id": "b", "text": "Через 10 секунд (initialDelaySeconds) — kubelet начинает probe через 10s после старта контейнера; первый success делает Pod Ready=True; Deployment controller сразу считает Available (minReadySeconds=0)" },
+        { "id": "c", "text": "Через 15 секунд (initial + period)" },
+        { "id": "d", "text": "Через 30 секунд (initial + 3*period)" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Timeline: T=0 контейнер стартует. T=2 main process в Phase=Running. kubelet ждёт initialDelaySeconds=10 секунд перед первой probe. T=10: kubelet делает первый probe HTTP /healthz → 200 OK → Pod становится Ready=True (successThreshold по умолчанию 1). Pod добавляется в EndpointSlice. Deployment controller замечает Available count увеличился — может scale down старый RS. minReadySeconds=0 (default) — Pod считается Available сразу после Ready. С minReadySeconds=15 — controller бы ждал ещё 15 секунд непрерывного Ready=True (т.е. до T=25 при условии что Pod не падал). failureThreshold=3 применяется только при failed probes — не задерживает first success.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-exam-q9",
+      "type": "multiple-choice",
+      "question": "Helm chart с pre-upgrade Job (renames column) + Deployment strategy=RollingUpdate. На production упало 5xx errors во время helm upgrade. Что нужно изменить в chart?",
+      "options": [
+        { "id": "a", "text": "Strategy=Recreate в Deployment + сохранить pre-upgrade Job — все старые Pods убиваются до создания новых, нет рассогласования старых (старая schema) и новых (новая schema) версий одновременно. Downtime 30s-2min — приемлемо vs корректность" },
+        { "id": "b", "text": "Увеличить maxSurge до 100% — больше Pods быстрее проходят" },
+        { "id": "c", "text": "Удалить pre-upgrade Job — migration пусть будет автоматической в новой версии" },
+        { "id": "d", "text": "Добавить readinessProbe — без неё старые Pods 500-ят" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Root cause: non-backward-compat migration + RollingUpdate = старые Pods (старый код, ищут column 'name') и новые Pods (новый код, используют 'full_name') сосуществуют ~30s во время rolling update. Старые 500-ят. (b) — увеличение maxSurge только увеличит проблему (больше старых Pods 500-ят одновременно). (c) — без migration ВООБЩЕ не сработает. (d) — readinessProbe не поможет: старые Pods Ready, новые Ready, но старые работают со старой schema, которой больше нет. Правильно — (a) Recreate. Pre-upgrade Job выполняет migration, потом ВСЕ старые Pods убиваются до создания новых, никакого рассогласования. Downtime trade-off за atomicity. Альтернатива: двухфазный deploy с backward-compat промежуточной версией.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-exam-q10",
+      "type": "multiple-choice",
+      "question": "Argo Rollouts vs native canary через replicas. Какое утверждение про их сравнение НЕВЕРНО?",
+      "options": [
+        { "id": "a", "text": "Argo Rollouts заменяет kind: Deployment на kind: Rollout (CRD)" },
+        { "id": "b", "text": "Argo Rollouts может integrate с Prometheus для automatic analysis в каждом canary step" },
+        { "id": "c", "text": "Native canary через replicas даёт PRECISE traffic splitting (например, точно 11%) благодаря kube-proxy round-robin в IPVS mode" },
+        { "id": "d", "text": "Argo Rollouts может работать с Service Mesh (Istio, AppMesh) для precise weighted routing" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Неверно (c). Native canary через replicas НЕ даёт precise splitting. iptables mode: random per-request, статистическое. IPVS round-robin: более равномерно, но на Pod-уровне, не на request-level fractions. Чтобы получить precise 11% через replicas, нужно ncanary/total ≈ 0.11 → с целочисленными значениями ближе всего 1/9=11.1% или 2/18 — большой footprint. (a) верно: Argo Rollouts использует kind: Rollout. (b) верно: integration с Prometheus AnalysisTemplate. (d) верно: Argo Rollouts integration с Istio VirtualService даёт precise weights. Для precise traffic split в native K8s — нужен Service Mesh.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

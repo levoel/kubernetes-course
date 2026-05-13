@@ -1,0 +1,260 @@
+{
+  "moduleId": "14-security",
+  "_meta": {
+    "idPrefix": "k8s-m14-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m14-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какие поля SecurityContext доступны ТОЛЬКО на container-level (не на Pod-level)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "runAsUser, fsGroup, supplementalGroups"
+        },
+        {
+          "id": "b",
+          "text": "capabilities, privileged, allowPrivilegeEscalation, readOnlyRootFilesystem, procMount"
+        },
+        {
+          "id": "c",
+          "text": "seccompProfile, runAsNonRoot"
+        },
+        {
+          "id": "d",
+          "text": "Любые поля доступны на обоих уровнях."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Container-level only: capabilities, privileged, allowPrivilegeEscalation, readOnlyRootFilesystem, procMount. Pod-level only: fsGroup, supplementalGroups, fsGroupChangePolicy. Оба уровня (container override Pod): runAsUser, runAsGroup, runAsNonRoot, seccompProfile.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod с runAsNonRoot: true, image — публичный nginx (USER не указан, default root). Что произойдёт при создании Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod успешно запустится — kubelet назначит non-root UID автоматически."
+        },
+        {
+          "id": "b",
+          "text": "Pod упадёт с CreateContainerConfigError — kubelet не имеет доказательства non-root и default — root."
+        },
+        {
+          "id": "c",
+          "text": "Pod запустится под UID 65534 (nobody) по умолчанию."
+        },
+        {
+          "id": "d",
+          "text": "kubectl apply вернёт ошибку валидации YAML."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "runAsNonRoot: true заставляет kubelet проверить effective UID. Image без USER директивы — default root. kubelet не имеет доказательства non-root, поэтому отвергает Pod. Production pattern — runAsNonRoot: true + явный runAsUser: 1000, либо использовать image с явным non-root USER (nginxinc/nginx-unprivileged).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-exam-q3",
+      "type": "multiple-choice",
+      "question": "PV с миллионами файлов, Pod стартует минуты из-за recursive chown. Какое поле SecurityContext поможет?",
+      "options": [
+        {
+          "id": "a",
+          "text": "runAsUser: 0 — root пропускает chown."
+        },
+        {
+          "id": "b",
+          "text": "readOnlyRootFilesystem: true."
+        },
+        {
+          "id": "c",
+          "text": "fsGroupChangePolicy: OnRootMismatch — пропускает chown если корень volume имеет правильный GID."
+        },
+        {
+          "id": "d",
+          "text": "Pod-level capabilities: add: [SYS_ADMIN]."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Default fsGroupChangePolicy: Always — kubelet chown'ит весь volume рекурсивно при каждом mount. Для миллионов файлов — минуты. OnRootMismatch проверяет только GID корня volume; если совпадает с fsGroup — chown пропускается. Pod-level only.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-exam-q4",
+      "type": "multiple-choice",
+      "question": "Что Pod получает от ServiceAccount?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только namespace, в котором Pod создан."
+        },
+        {
+          "id": "b",
+          "text": "JWT token (через TokenRequest, projected volume), ca.crt apiserver, namespace file — все на /var/run/secrets/kubernetes.io/serviceaccount/. Плюс imagePullSecrets для pull images."
+        },
+        {
+          "id": "c",
+          "text": "Только imagePullSecrets."
+        },
+        {
+          "id": "d",
+          "text": "Список RBAC permissions в YAML формате."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Три файла: token (JWT, short-lived, bound to Pod), ca.crt (для верификации apiserver TLS), namespace (текстовый файл с namespace name). Mount path стандартный, hard-coded во всех K8s client-libraries. Плюс imagePullSecrets из SA применяется kubelet при pull image.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-exam-q5",
+      "type": "multiple-choice",
+      "question": "RoleBinding ссылается на ClusterRole view в namespace production. Что может SA, привязанный через эту RoleBinding?",
+      "options": [
+        {
+          "id": "a",
+          "text": "View read-only во ВСЕХ namespaces кластера."
+        },
+        {
+          "id": "b",
+          "text": "Read-only большинства ресурсов ТОЛЬКО в namespace production, КРОМЕ Secrets (view ClusterRole намеренно их не включает)."
+        },
+        {
+          "id": "c",
+          "text": "Полный read/write в production."
+        },
+        {
+          "id": "d",
+          "text": "Только get на namespace production, ничего больше."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "RoleBinding ограничивает scope своим namespace, даже если ссылается на ClusterRole. Built-in view ClusterRole намеренно НЕ включает Secrets — иначе view был бы способом утечки credentials. Для Secrets нужна отдельная Role.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-exam-q6",
+      "type": "multiple-choice",
+      "question": "RoleBinding создан со ссылкой на Role pod-reader. Хотим поменять ссылку на ClusterRole admin. Что получится?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl edit меняет roleRef мгновенно."
+        },
+        {
+          "id": "b",
+          "text": "Не получится — roleRef immutable. Нужно delete + create. Это защита от silent privilege escalation."
+        },
+        {
+          "id": "c",
+          "text": "Получится, но требует confirmation через interactive prompt."
+        },
+        {
+          "id": "d",
+          "text": "Apiserver автоматически конвертирует RoleBinding в ClusterRoleBinding."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "roleRef immutable. Иначе attacker с edit на RoleBinding мог бы переключить ссылку на cluster-admin без видимых изменений в RBAC audit. Решение — kubectl delete rolebinding NAME, потом create с новым roleRef. В GitOps — оператор сам delete+create при apply.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-exam-q7",
+      "type": "multiple-choice",
+      "question": "Минимальный набор полей SecurityContext, чтобы Pod прошёл Pod Security Standard restricted?",
+      "options": [
+        {
+          "id": "a",
+          "text": "runAsUser: 1000, readOnlyRootFilesystem: true"
+        },
+        {
+          "id": "b",
+          "text": "runAsNonRoot: true, allowPrivilegeEscalation: false (на каждом container), capabilities.drop: [ALL], seccompProfile.type: RuntimeDefault"
+        },
+        {
+          "id": "c",
+          "text": "privileged: false, hostNetwork: false"
+        },
+        {
+          "id": "d",
+          "text": "Только runAsNonRoot: true достаточно."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Restricted требует ВСЕ четыре: runAsNonRoot true (Pod или каждый container), allowPrivilegeEscalation false на каждом container, capabilities drop ALL (add разрешён только NET_BIND_SERVICE), seccompProfile RuntimeDefault или Localhost. Отсутствие любого — admission deny.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-exam-q8",
+      "type": "multiple-choice",
+      "question": "Production rollout enforce=restricted в namespace, где работают legacy apps. Правильный порядок действий?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Сразу enforce=restricted — нужно быстрее закрыть security gap."
+        },
+        {
+          "id": "b",
+          "text": "warn=restricted + audit=restricted сначала — увидеть violations. Исправить SecurityContext в manifests. После rollout — enforce=restricted."
+        },
+        {
+          "id": "c",
+          "text": "Удалить все Pods, поставить enforce, заново создать deployments."
+        },
+        {
+          "id": "d",
+          "text": "Создать новый namespace, перенести apps вручную."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PSA проверяет при creation/update, уже работающие Pods не аффектятся. Но при их recreation (deployment update, scale, node drain) admission будет отвергать non-compliant — deployment останется без healthy replicas. Безопасный rollout: warn + audit для discovery → fix manifests → enforce.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-exam-q9",
+      "type": "true-false",
+      "question": "K8s Secret хранится в etcd зашифрованным AES-256 по умолчанию.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "K8s Secret — это base64 encoded payload в etcd, не шифрование. Кто получил доступ к etcd (или backup) — видит все Secrets в plaintext. Для encryption at rest нужна явная EncryptionConfiguration на kube-apiserver с провайдером (aescbc, aesgcm, kms). Production — KMS-based (AWS KMS / Vault).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-exam-q10",
+      "type": "multiple-choice",
+      "question": "Как проверить, может ли SA app-sa в namespace prod создать Deployment в namespace prod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl describe sa app-sa -n prod"
+        },
+        {
+          "id": "b",
+          "text": "kubectl get rbac --selector=sa=app-sa"
+        },
+        {
+          "id": "c",
+          "text": "kubectl auth can-i create deployments --as=system:serviceaccount:prod:app-sa -n prod"
+        },
+        {
+          "id": "d",
+          "text": "kubectl exec -it app-sa -- kubectl create deployment test"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "kubectl auth can-i — стандартный command для проверки RBAC. Формат --as для SA: system:serviceaccount:<namespace>:<sa-name>. Это формат, который apiserver видит при authentication запроса от Pod с этим SA. Возвращает yes/no без модификации.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

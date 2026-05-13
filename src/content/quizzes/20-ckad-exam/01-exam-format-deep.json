@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "20-ckad-exam/01-exam-format-deep",
+  "moduleId": "20-ckad-exam",
+  "_meta": {
+    "idPrefix": "k8s-m20-01",
+    "description": "CKAD exam format deep dive. IDs: k8s-m20-01-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m20-01-q1",
+      "type": "multiple-choice",
+      "question": "Какой проходной балл на CKAD и сколько времени даётся на экзамен?",
+      "options": [
+        { "id": "a", "text": "70 баллов из 100, 3 часа" },
+        { "id": "b", "text": "66 баллов из 100, 2 часа" },
+        { "id": "c", "text": "60 баллов из 100, 2 часа" },
+        { "id": "d", "text": "75 баллов из 100, 90 минут" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CKAD проходной балл — 66 из 100, длительность 120 минут (2 часа). Это один из самых щадящих порогов в Linux Foundation. Можно пропустить 4-5 задач из 16-17 и всё равно сдать. Раньше экзамен был 3 часа, но в 2022 урезали до 2 часов — все 16-17 задач нужно решить за 120 минут.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-01-q2",
+      "type": "multiple-choice",
+      "question": "Какой домен CKAD v1.35 имеет самый большой вес?",
+      "options": [
+        { "id": "a", "text": "Application Design and Build — 25%" },
+        { "id": "b", "text": "Application Deployment — 25%" },
+        { "id": "c", "text": "Application Environment, Configuration and Security — 25%" },
+        { "id": "d", "text": "Services and Networking — 25%" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Application Environment, Configuration and Security = 25% — самый большой домен. Это включает SecurityContext (runAsUser/fsGroup/capabilities), ServiceAccount, RBAC (Role/RoleBinding), Pod Security Standards, NetworkPolicy, Secrets. На экзамене 4-5 задач напрямую по этому домену. Если слабы в security темах — критично прокачать. Остальные домены: Design and Build 20%, Deployment 20%, Observability 15%, Services and Networking 20%.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-01-q3",
+      "type": "true-false",
+      "question": "На экзамене CKAD разрешено открывать Stack Overflow в дополнительной вкладке.",
+      "correctAnswer": false,
+      "explanation": "Stack Overflow ЗАПРЕЩЁН и заблокирован на уровне PSI Secure Browser. Разрешённые ресурсы: kubernetes.io/docs (со всеми локализациями), kubernetes.io/blog, helm.sh/docs, github.com/kubernetes. Также запрещены: любой AI (ChatGPT/Claude), личные заметки, второй монитор, headphones без медицинского одобрения. PSI Secure Browser — изолированный Chromium, который блокирует доступ ко всему остальному на машине.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-01-q4",
+      "type": "multiple-choice",
+      "question": "Сколько попыток killer.sh включено в стоимость экзамена CKAD?",
+      "options": [
+        { "id": "a", "text": "1 попытка" },
+        { "id": "b", "text": "2 попытки" },
+        { "id": "c", "text": "3 попытки" },
+        { "id": "d", "text": "Неограниченно в течение года" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В стоимость экзамена ($445) включены 2 попытки killer.sh. Каждая попытка — отдельная 36-часовая сессия с независимым набором задач. После завершения попытки доступны detailed solutions. Также включена 1 бесплатная пересдача реального экзамена при провале. Стратегия: первая попытка killer.sh за 1-2 недели до экзамена, вторая — за 2-3 дня. killer.sh намеренно сложнее реального экзамена.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-01-q5",
+      "type": "multiple-choice",
+      "question": "Каждая задача на CKAD начинается с команды переключения context. Что произойдёт если её НЕ выполнить?",
+      "options": [
+        { "id": "a", "text": "kubectl выдаст ошибку и не позволит работать" },
+        { "id": "b", "text": "Ответите в неправильном кластере. Проверяющий скрипт ищет ресурс в нужном кластере — не находит. 0 баллов за задачу" },
+        { "id": "c", "text": "Всё автоматически выполнится в правильном context" },
+        { "id": "d", "text": "Получите частичные баллы за попытку" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это самая частая причина потери баллов на CKAD. Каждая задача даёт kubectl config use-context <name> — это нужно выполнить перед любым действием. Без переключения вы работаете в текущем (предыдущем) кластере. Создаёте Pod в k8s вместо mk8s — проверяющий скрипт ищет в mk8s, не находит, ставит 0. Также проверяйте namespace через kubectl config set-context --current --namespace=<ns> если задача его указывает.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

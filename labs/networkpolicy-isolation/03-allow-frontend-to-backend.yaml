@@ -1,0 +1,52 @@
+# Разрешаем frontend → backend на порту 8080.
+# Применяется к pods в backend namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-to-backend
+  namespace: backend
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: frontend
+          # pod-level filter: только pods с label app=frontend
+          podSelector:
+            matchLabels:
+              app: frontend
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# И симметрично — egress-разрешение со стороны frontend (если frontend имеет
+# свою deny-all egress политику; в этой lab'е её нет, frontend полностью open).
+# Оставляем закомментированным, чтобы было что включить как exercise.
+#
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: allow-egress-to-backend
+#   namespace: frontend
+# spec:
+#   podSelector:
+#     matchLabels:
+#       app: frontend
+#   policyTypes:
+#     - Egress
+#   egress:
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               name: backend
+#           podSelector:
+#             matchLabels:
+#               app: backend
+#       ports:
+#         - protocol: TCP
+#           port: 8080

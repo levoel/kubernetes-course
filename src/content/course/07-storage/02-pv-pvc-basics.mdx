@@ -1,0 +1,356 @@
+---
+title: "PersistentVolume и PersistentVolumeClaim"
+description: "Persistent storage в Kubernetes: PV — cluster-level ресурс, PVC — namespace-level запрос. Binding 1:1, access modes (RWO/ROX/RWX/RWOP), reclaim policy, фазы PV (Available/Bound/Released/Failed). Типичные ловушки binding-а."
+order: 2
+difficulty: "advanced"
+estimatedTime: 25
+topics: ["PersistentVolume", "PersistentVolumeClaim", "Access modes", "Reclaim policy", "Binding", "PV phases"]
+---
+
+# PersistentVolume и PersistentVolumeClaim
+
+Эфемерные volumes из прошлого урока живут вместе с Pod-ом и не подходят для данных, которые должны переживать его удаление. Для **persistent storage** в Kubernetes придумана пара объектов: **PersistentVolume (PV)** — представление куска storage в кластере, и **PersistentVolumeClaim (PVC)** — запрос пользователя на такой кусок.
+
+Это разделение — фундаментальный design choice K8s: storage-инженер описывает доступное (PV), разработчик описывает нужное (PVC), а control plane соединяет их через **binding**. Разработчик не должен знать про конкретный backend (NFS share, EBS volume, Ceph RBD) — это абстракция от инфраструктуры.
+
+В этом уроке — что такое PV и PVC, как работает binding, какие access modes бывают, как выбрать reclaim policy. Dynamic provisioning через StorageClass — в следующем уроке.
+
+---
+
+## Две стороны одной медали
+
+PersistentVolume — это **cluster-scoped** ресурс (не привязан к namespace). Представляет конкретное физическое storage.
+
+```yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-archive-01
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: archive
+  nfs:
+    server: 10.0.1.5
+    path: /exports/archive-01
+```
+
+PersistentVolumeClaim — **namespaced**. Это user-level запрос: "мне нужен такой-то кусок storage".
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+  namespace: my-app
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+  storageClassName: archive
+```
+
+Поля совпадают по смыслу: capacity на стороне PV ↔ resources.requests.storage на стороне PVC; accessModes у обоих; storageClassName у обоих.
+
+<DiagramContainer title="PV vs PVC: разделение ответственности" color="indigo">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Storage admin / dynamic provisioner" tooltip="Кто создаёт PV. В статической модели — администратор кластера руками регистрирует доступные volumes. В dynamic модели — provisioner за StorageClass автоматически создаёт PV при появлении PVC.">
+        создаёт PV
+      </DataBox>
+      <DataBox label="App developer" tooltip="Кто создаёт PVC. Разработчик описывает, что нужно его приложению: размер, access mode, класс. Не знает, что лежит за PV — это абстракция.">
+        создаёт PVC
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="K8s соединяет через binding" />
+    <FlowRow>
+      <DataBox label="PV (cluster-scoped)" tooltip="cluster-level ресурс. Хранит координаты конкретного физического storage: NFS server+path, EBS volumeID, Ceph image, и т.д. Видим во всех namespace.">
+        capacity, backend coords
+      </DataBox>
+      <DataBox label="PVC (namespaced)" tooltip="Запрос пользователя. Описывает требования (storage, accessModes, storageClassName, selectors), а не конкретный backend.">
+        request to bind
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="binding 1:1" />
+    <FlowRow>
+      <DataBox label="Bound" tooltip="Один PVC привязан к ОДНОМУ PV (и наоборот). Даже если PV имеет ReadOnlyMany — другие PVC к нему привязаться НЕ могут. Sharing volume идёт через множественный mount одного PVC в Pods.">
+        1:1 mapping
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## Жизненный цикл и фазы PV
+
+PV проходит через **фазы**, которые видны в `kubectl get pv`:
+
+```bash
+kubectl get pv
+# NAME            CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS      CLAIM             STORAGECLASS
+# pv-archive-01   100Gi      RWO            Retain           Available                     archive
+# pv-data-02      50Gi       RWO            Delete           Bound       my-app/data       fast-ssd
+# pv-old-03       20Gi       RWO            Retain           Released    my-app/old-claim  archive
+# pv-broken-04    10Gi       RWO            Retain           Failed                        archive
+```
+
+- **Available** — PV создан, но не привязан ни к одному PVC. Готов к bind-у.
+- **Bound** — PVC привязан к этому PV. `CLAIM` колонка показывает `<namespace>/<pvc-name>`.
+- **Released** — PVC удалён, но PV ещё не очищен (зависит от reclaim policy). Для `Retain` остаётся в Released навсегда, пока админ не вмешается.
+- **Failed** — PV в неисправном состоянии (cleanup failed, или provisioner вернул ошибку). Нужно ручное вмешательство.
+
+---
+
+## Binding: как PVC находит PV
+
+Когда создаётся PVC, контроллер `PersistentVolumeController` (часть kube-controller-manager) выполняет matching:
+
+1. Перебирает все `Available` PV
+2. Фильтрует те, что подходят:
+   - `storageClassName` совпадает (или оба пустые)
+   - `accessModes` PV включают все требуемые в PVC
+   - `capacity` ≥ `resources.requests.storage` PVC
+   - Не нарушены selectors (если у PVC есть `spec.selector`)
+3. Если есть candidate — bind. Если нет — PVC остаётся в `Pending`.
+4. Если StorageClass с provisioner — запускается dynamic provisioning (создание нового PV).
+
+```bash
+kubectl get pvc -n my-app
+# NAME    STATUS    VOLUME          CAPACITY   ACCESS MODES   STORAGECLASS
+# data    Bound     pv-data-02      50Gi       RWO            fast-ssd
+# tmp     Pending                                             archive
+```
+
+PVC в `Pending` — typical issue: нет подходящего PV, или provisioner не сработал. Смотреть `kubectl describe pvc tmp`.
+
+### 1:1 mapping: ключевая ловушка
+
+Каждый PV может быть привязан только к **одному** PVC, даже если access modes позволяют доступ нескольким клиентам.
+
+```yaml
+# PV с ReadWriteMany
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: shared-nfs
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes:
+    - ReadWriteMany
+  nfs:
+    server: 10.0.1.5
+    path: /shared
+```
+
+Два PVC хотят на него bind:
+
+```yaml
+# PVC #1
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 50Gi
+---
+# PVC #2 — НЕ привяжется к этому же PV!
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 30Gi
+```
+
+Bound-ится только первый. Второй PVC останется Pending, потому что PV уже занят. Даже несмотря на то, что NFS share физически может обслужить сотни клиентов.
+
+**Sharing идёт через множественный mount одного PVC**: несколько Pod-ов используют один и тот же PVC (с RWX) — это работает. А вот два PVC на один PV — нет.
+
+<Callout type="warning">
+PV ↔ PVC — это всегда 1:1 mapping. Access mode ReadWriteMany / ReadOnlyMany описывает, сколько **Pod-ов могут одновременно смонтировать** один PVC, а не сколько PVC могут быть bound к одному PV. Это типичная ловушка для новичков, которая приводит к удивлению типа "почему мой второй PVC висит в Pending, если PV ReadWriteMany?".
+</Callout>
+
+---
+
+## Access modes
+
+Access mode определяет, как PV/PVC может быть смонтирован:
+
+| Mode | Аббревиатура | Что означает |
+|---|---|---|
+| `ReadWriteOnce` | RWO | RW-доступ только с одной node (множество Pod-ов на этой node могут monitor) |
+| `ReadOnlyMany` | ROX | RO-доступ со многих node одновременно |
+| `ReadWriteMany` | RWX | RW-доступ со многих node одновременно |
+| `ReadWriteOncePod` | RWOP | RW-доступ только из одного Pod-а (GA с v1.27) |
+
+<DiagramContainer title="Access modes: что разрешено" color="emerald">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="ReadWriteOnce (RWO)" tooltip="Block storage обычно: AWS EBS, GCP PD, Azure Disk, Ceph RBD. Можно mount только на одной node одновременно (kernel attaches block device). Если на этой node 5 Pod-ов используют PVC — все 5 работают.">
+        1 node, много Pods
+      </DataBox>
+      <DataBox label="ReadOnlyMany (ROX)" tooltip="RO с нескольких node — для shared read-only data (большие dataset-ы, ML модели). Поддерживается NFS, CephFS, или RWO volumes mount-ом как RO.">
+        N nodes, RO
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="ReadWriteMany (RWX)" tooltip="RW с нескольких node — требует distributed file system: NFS, CephFS, GlusterFS, EFS на AWS, Azure Files. Block storage (EBS) ROW не умеет. Производительность зависит от FS.">
+        N nodes, RW
+      </DataBox>
+      <DataBox label="ReadWriteOncePod (RWOP)" tooltip="GA с v1.27. RW только из ОДНОГО Pod-а (даже несколько Pod-ов на одной node не могут). Защита от двойного writer, критично для базов данных и систем с lock-free write protocol.">
+        1 Pod
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+### Какой mode поддерживает какой backend
+
+Не все volume plugin-ы поддерживают все access modes. Поддерживаемое:
+
+- **AWS EBS**, **GCP PD**, **Azure Disk** — RWO, RWOP (block storage, mount на одной node)
+- **AWS EFS**, **Azure Files**, **NFS**, **CephFS**, **GlusterFS** — RWO, ROX, RWX (network filesystems)
+- **Ceph RBD** — RWO, ROX
+- **iSCSI** — RWO, ROX
+
+Если попытаться создать PVC с `RWX` для StorageClass на EBS — PV не создастся, PVC будет в Pending.
+
+### RWO с несколькими Pod-ами
+
+Тонкость: ReadWriteOnce — это **per node**, не per Pod. На той же node можно смонтировать в множество Pod-ов (kubelet делает bind mount). Но если Pod нужно зашедулить на другую node — volume должен сначала отмонтироваться от первой.
+
+Это создаёт проблемы для Deployment с RollingUpdate strategy: новый Pod пытается mount-ить PVC на новой node, пока старый ещё держит его на старой. Решения: `Recreate` strategy, или `RWOP`, или StatefulSet (там каждому свой PVC).
+
+---
+
+## Reclaim policy: что делать после удаления PVC
+
+Когда пользователь удаляет PVC, что происходит с PV (и с физическим storage за ним)?
+
+```yaml
+spec:
+  persistentVolumeReclaimPolicy: Retain
+```
+
+Три варианта (один deprecated):
+
+- **Retain** (default для статически provisioned PV) — PV переходит в `Released`. Данные остаются. Админ должен вручную: пересоздать PV из существующего backing storage, либо удалить storage. Безопасно для production.
+- **Delete** (default для dynamically provisioned PV) — PV удаляется, и provisioner удаляет backing storage (EBS volume, EFS access point, etc.). Удобно для эфемерных workloads.
+- **Recycle** — deprecated с v1.11, удалён в новых релизах. Раньше делал `rm -rf /thevolume/*`. Не используйте.
+
+<DiagramContainer title="Reclaim policy: что после удаления PVC" color="amber">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="User: kubectl delete pvc data" tooltip="Пользователь удаляет PVC. PV переходит в фазу Released — PVC удалён, PV всё ещё связан с этим claimRef.">
+        delete PVC
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="что дальше зависит от policy" />
+    <FlowRow>
+      <DataBox label="Retain" tooltip="PV остаётся Released навсегда. Админ должен: посмотреть на данные, скопировать что нужно, потом kubectl delete pv (или удалить claimRef и вернуть PV в Available). Безопасно для prod.">
+        Released → manual cleanup
+      </DataBox>
+      <DataBox label="Delete" tooltip="PV-controller вызывает provisioner.DeleteVolume. EBS volume удаляется в AWS, GCP PD в GCP, и т.д. Данные исчезают навсегда. После этого PV удаляется из etcd. Удобно для dev/test.">
+        PV gone + backend storage gone
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+### Восстановление Released PV
+
+Если PV в Released и хочется его переиспользовать без удаления данных:
+
+```bash
+# Убрать claimRef — PV вернётся в Available
+kubectl patch pv pv-archive-01 -p '{"spec":{"claimRef": null}}'
+```
+
+После этого новый PVC с теми же параметрами может на него bind-нуться. Полезно при ошибочном удалении PVC.
+
+---
+
+## Capacity matching: ≥, не =
+
+Capacity PV должна быть **≥** запрошенной в PVC. Точное равенство не требуется.
+
+PV 100Gi + PVC requests.storage 50Gi → bind, и PVC видит 100Gi (даже если попросил 50). Поэтому в статическом provisioning важно подбирать размеры близко, чтобы не "тратить" big PV на small PVC.
+
+В dynamic provisioning provisioner создаёт PV ровно того размера, что попросил PVC (плюс округление до minimum unit storage backend).
+
+---
+
+## Selectors: точная настройка binding
+
+PVC может ограничить выбор PV через `spec.selector`:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+  selector:
+    matchLabels:
+      type: ssd
+      zone: us-east-1a
+```
+
+PV с label-ами должны matching:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-ssd-east-a
+  labels:
+    type: ssd
+    zone: us-east-1a
+spec:
+  ...
+```
+
+Useful когда есть несколько PV одного StorageClass, но с разными характеристиками (например, разные AZ для multi-AZ кластера, разные диски по типу).
+
+---
+
+## kubectl: типичные операции
+
+```bash
+# Список PV (cluster-scoped, без -n)
+kubectl get pv
+
+# Список PVC в namespace
+kubectl get pvc -n my-app
+
+# Подробная информация о PVC, включая events
+kubectl describe pvc data -n my-app
+
+# Создать PVC
+kubectl apply -f pvc.yaml
+
+# Удалить PVC — PV reclaim согласно policy
+kubectl delete pvc data -n my-app
+
+# Освободить PV из Released назад в Available (убрать claimRef)
+kubectl patch pv pv-archive-01 -p '{"spec":{"claimRef": null}}'
+
+# Посмотреть, какие Pods используют PVC
+kubectl get pod -n my-app -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.spec.volumes[?(@.persistentVolumeClaim)].persistentVolumeClaim.claimName}{"\n"}{end}'
+```
+
+---
+
+<KnowledgeCheck
+  question="Администратор создал PV с accessModes: [ReadWriteMany] и capacity 100Gi. Затем в кластере появились два PVC, оба с RWX и storage 50Gi, в разных namespace. Первый PVC привязался к PV, второй остался в Pending. Почему второй PVC не привязался к тому же PV — ведь RWX по определению поддерживает много writers?"
+  answer="Это типичная ловушка PV/PVC binding. ReadWriteMany описывает режим **mount-а** одного PVC из множества Pod-ов на множестве nodes — не сколько PVC могут одновременно ссылаться на один PV. Binding всегда 1:1: один PV привязан строго к одному PVC, и наоборот. Когда первый PVC привязался к PV, его claimRef записался в PV.spec.claimRef. Второй PVC не может привязаться, потому что PV уже занят, какие бы access modes у него ни были. Чтобы оба namespace получили RWX доступ к одному backend storage (например, NFS share), нужно: (1) создать ОДИН PVC и shared его между namespace через cross-namespace mechanism (нет встроенного — обычно решается через StorageClass с одним PV, или duplicate PVC); (2) создать ДВА отдельных PV с разными именами, каждый указывает на тот же NFS path — но это работает только если storage backend позволяет независимое управление; (3) использовать dynamic provisioning с StorageClass, который создаёт отдельный PV под каждый PVC."
+/>

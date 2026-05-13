@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "09-ingress-gateway/03-ingress-controller-setup",
+  "moduleId": "09-ingress-gateway",
+  "_meta": {
+    "idPrefix": "k8s-m09-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m09-03-q1",
+      "type": "multiple-choice",
+      "question": "В bare-metal кластере (kubeadm без cloud-провайдера) установлен ingress-nginx. `kubectl get svc -n ingress-nginx` показывает `EXTERNAL-IP <pending>` навсегда. Почему?",
+      "options": [
+        {
+          "id": "a",
+          "text": "ingress-nginx ещё не успел загрузить образы — нужно подождать 10-15 минут."
+        },
+        {
+          "id": "b",
+          "text": "Service `type: LoadBalancer` требует cloud-provider integration, который выделяет реальный external IP. В bare-metal кластере без MetalLB или аналогов никто IP не выделит — Service остаётся в Pending."
+        },
+        {
+          "id": "c",
+          "text": "Нужно перезапустить controller-manager в control plane."
+        },
+        {
+          "id": "d",
+          "text": "В YAML controller есть ошибка — нужно поменять на NodePort вручную."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Cloud-provider integration (через cloud-controller-manager) на AWS/GCP/Azure назначает реальный cloud LoadBalancer и записывает его IP в `status.loadBalancer`. На bare-metal без этой интеграции LoadBalancer Service остаётся в `<pending>` навсегда. Решения: (1) MetalLB — эмулирует cloud LB на bare-metal через ARP или BGP; (2) Service `type: NodePort` — controller доступен на NodePort любого узла; (3) DaemonSet с hostNetwork — controller слушает прямо на 80/443 узлов.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-03-q2",
+      "type": "multiple-choice",
+      "question": "Чем принципиально отличается AWS ALB Controller от ingress-nginx с точки зрения архитектуры?",
+      "options": [
+        {
+          "id": "a",
+          "text": "AWS ALB Controller быстрее, потому что написан на Rust."
+        },
+        {
+          "id": "b",
+          "text": "ingress-nginx — это nginx Pods в кластере, которые сами проксируют L7 трафик. AWS ALB Controller — controller, который через AWS API создаёт настоящий managed ALB на каждый Ingress; никаких proxy Pods в кластере не запускается."
+        },
+        {
+          "id": "c",
+          "text": "AWS ALB Controller работает только в EKS, ingress-nginx работает везде. На этом отличия заканчиваются."
+        },
+        {
+          "id": "d",
+          "text": "AWS ALB Controller использует HTTP/3, ingress-nginx только HTTP/1.1."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это две принципиально разные модели. ingress-nginx — in-cluster reverse proxy: один cloud LB перед nginx Pods, nginx делает routing внутри. AWS ALB Controller — cloud-managed routing: controller только конфигурирует AWS, каждый Ingress = настоящий ALB (через target groups к Pod IP). Trade-off: ALB Controller дороже (LB на каждый Ingress), но native интеграция с WAF, ACM, Cognito и zero-ops. ingress-nginx дешевле и портативнее, но требует nginx expertise.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-03-q3",
+      "type": "multiple-choice",
+      "question": "В кластере controller настроен как DaemonSet с `hostNetwork: true`. В чём преимущество и недостаток vs Deployment с Service LoadBalancer?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Преимущество: меньший network overhead (нет kube-proxy hop). Недостаток: занимает 80/443 на каждом узле, и привязка к топологии — если узел падает, клиенту нужен retry на другой IP."
+        },
+        {
+          "id": "b",
+          "text": "Преимущество: автоматическое масштабирование. Недостаток: больше нет."
+        },
+        {
+          "id": "c",
+          "text": "Преимущество: автоматический TLS. Недостаток: не работает с iptables."
+        },
+        {
+          "id": "d",
+          "text": "Преимущество: ниже потребление памяти. Недостаток: только HTTP/1.1."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "DaemonSet + hostNetwork значит nginx-процесс слушает прямо на порту узла без kube-proxy/iptables переадресации. Это минимальный network overhead и одно из most efficient setup. Цена: порты 80/443 заняты на каждом узле (другие сервисы не могут их использовать), и нет cloud LB перед controller — клиентам нужны IP узлов напрямую (часто решается hardware LB или external DNS с несколькими A-записями). Подходит для bare-metal с external hardware LB.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-03-q4",
+      "type": "true-false",
+      "question": "В кластере можно установить ТОЛЬКО ОДИН Ingress controller — Kubernetes этого требует.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Можно (и часто нужно) установить НЕСКОЛЬКО controllers одновременно. Типичный enterprise-паттерн: ingress-nginx для internal трафика (с annotation `service.beta.kubernetes.io/aws-load-balancer-internal=true`) + AWS ALB Controller для public трафика. Они различаются по IngressClass — каждый создаёт свою. Ingress через `spec.ingressClassName` выбирает, какой controller его обрабатывает. Никаких конфликтов нет, только важно не делать обе IngressClass default-ом одновременно.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-03-q5",
+      "type": "multiple-choice",
+      "question": "Pod controller-а `ingress-nginx-controller` запускает ДВА процесса: controller (Go) и nginx (C). Зачем такая архитектура, а не один процесс?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это исторический архитектурный долг от nginx — переход на single binary запланирован."
+        },
+        {
+          "id": "b",
+          "text": "Разделение ответственности: controller watch-ит Kubernetes API и генерирует nginx.conf, nginx обрабатывает реальные HTTP-запросы. Это позволяет переиспользовать battle-tested nginx (с миллиардами production-часов) вместо написания своего HTTP-сервера на Go."
+        },
+        {
+          "id": "c",
+          "text": "Это compliance с PCI-DSS — нужно изолировать HTTP-stack от управляющих процессов."
+        },
+        {
+          "id": "d",
+          "text": "Чтобы можно было запустить nginx как unprivileged user, а controller — как root."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Разделение Go-controller (talking to Kubernetes API) и nginx (handling HTTP) — практично. Controller отвечает за бизнес-логику (watch, конфигогенерация, status update), nginx — за raw HTTP performance, security, протоколы (HTTP/2, TLS). Переписать HTTP-сервер на Go было бы reinventing the wheel. Communication между ними — через файловую систему (nginx.conf) и сигналы (SIGHUP для reload). Аналогичная архитектура в HAProxy Ingress, Envoy Gateway и других.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

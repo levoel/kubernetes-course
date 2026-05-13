@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "11-multi-container-patterns/05-ambassador-pattern",
+  "moduleId": "11-multi-container-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m11-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m11-05-q1",
+      "type": "multiple-choice",
+      "question": "Что делает ambassador pattern в multi-container Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Управляет inbound трафиком к main app."
+        },
+        {
+          "id": "b",
+          "text": "Проксирует outbound соединения main: app connects на localhost:port, ambassador разруливает mTLS, retries, circuit breaking, sharding, observability."
+        },
+        {
+          "id": "c",
+          "text": "Логгирует все исходящие соединения."
+        },
+        {
+          "id": "d",
+          "text": "Управляет lifecycle main container."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Ambassador — контейнер-proxy для outbound. App делает HTTP на localhost, ambassador handles внешнюю сложность: TLS, retries, балансировка, обсервабельность. App простой и не знает про сеть. Канонический пример — Envoy proxy в Istio/Linkerd.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-05-q2",
+      "type": "multiple-choice",
+      "question": "Pgbouncer в Pod рядом с app: какой это паттерн и зачем?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Init container — нужен setup перед app."
+        },
+        {
+          "id": "b",
+          "text": "Adapter — преобразует postgres protocol."
+        },
+        {
+          "id": "c",
+          "text": "Ambassador — proxy для outbound соединений app к postgres. App connects на localhost:5432, pgbouncer держит pool реальных соединений к postgres.db.svc и переиспользует. Разгружает БД."
+        },
+        {
+          "id": "d",
+          "text": "Sidecar — добавляет логирование к postgres."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Pgbouncer — proxy для outbound соединений к БД. App connects локально на pgbouncer, pgbouncer keeps pool из 10 реальных соединений к postgres и переиспользует их для 100s app requests. Постгрес создаёт новый процесс на каждое соединение — это дорого. Pgbouncer как ambassador спасает БД от истощения процессами.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-05-q3",
+      "type": "multiple-choice",
+      "question": "Чем sidecar, adapter и ambassador синтаксически отличаются в Kubernetes манифесте?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Sidecar в spec.containers, adapter и ambassador в spec.initContainers."
+        },
+        {
+          "id": "b",
+          "text": "Никак. Все три реализуются одинаково: container в spec.initContainers с restartPolicy: Always (native sidecar, GA v1.33). Различия концептуальные."
+        },
+        {
+          "id": "c",
+          "text": "У каждого свой apiVersion."
+        },
+        {
+          "id": "d",
+          "text": "Имя контейнера должно содержать sidecar-/adapter-/ambassador- префикс."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В Kubernetes API нет различия между sidecar, adapter и ambassador. Все три — sidecar containers GA (initContainer + restartPolicy: Always). Имя паттерна — методология проектирования, kubelet не знает о ролях. Деление полезно для обсуждения архитектуры, в YAML отсутствует.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-05-q4",
+      "type": "true-false",
+      "question": "Istio инжектит Envoy proxy как ambassador в каждый Pod через mutating webhook.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Главный production пример ambassador. Istio sidecar injection: mutating webhook добавляет istio-init (обычный init для iptables setup) и istio-proxy (sidecar GA с Envoy) в каждый Pod в helmed namespace. Envoy перехватывает весь outbound трафик через iptables redirect, делает mTLS, retries, observability. App ничего не знает.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-05-q5",
+      "type": "multiple-choice",
+      "question": "Дерево решений: long-running рядом с main для дополнительной функции (логирование, refresh секретов, метрики). Какой паттерн?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Init container."
+        },
+        {
+          "id": "b",
+          "text": "Sidecar (initContainer + restartPolicy: Always)."
+        },
+        {
+          "id": "c",
+          "text": "Adapter (только для метрик)."
+        },
+        {
+          "id": "d",
+          "text": "Отдельный Deployment + Service."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Sidecar — для long-running помощника, добавляющего функциональность к main: log shipper, metrics exporter, Vault Agent. Init — короткоживущий setup до main. Adapter — это про transform output (другой use case). Отдельный Deployment — для процессов, которые не зависят от main lifecycle (общаются по HTTP/gRPC).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

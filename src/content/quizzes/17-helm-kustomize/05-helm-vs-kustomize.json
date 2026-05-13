@@ -1,0 +1,60 @@
+{
+  "lessonSlug": "17-helm-kustomize/05-helm-vs-kustomize",
+  "moduleId": "17-helm-kustomize",
+  "_meta": {
+    "idPrefix": "k8s-m17-05",
+    "description": "Use IDs: k8s-m17-05-q1, k8s-m17-05-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m17-05-q1",
+      "type": "multiple-choice",
+      "question": "Команде нужно деплоить in-house микросервис в dev/staging/prod. Манифесты на 90% одинаковые, отличаются namespace, replicas, image tag, resources. Что лучше?",
+      "options": [
+        { "id": "a", "text": "Helm — потому что он популярнее" },
+        { "id": "b", "text": "Kustomize — для этого сценария лучше: нет conditional logic — просто overrides на base, YAML correctness с IDE support, stateless (GitOps-friendly), configMapGenerator с auto-rollout, низкий learning curve. Helm overkill для in-house apps — добавляет templating слой без сильных преимуществ. Helm выигрывает для complex third-party приложений (Prometheus stack, nginx-ingress) с множеством conditionals" },
+        { "id": "c", "text": "Helm — потому что нужен helm rollback" },
+        { "id": "d", "text": "Только raw kubectl apply" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Kustomize идеально подходит для этого case. Структура: base/ с deployment.yaml + service.yaml + общий kustomization.yaml. overlays/dev/staging/prod с минимальными отличиями (namespace, namePrefix, replicas, images, patches на resources). Преимущества Kustomize здесь: (1) Валидный YAML — IDE поддержка, kubeval validation. (2) Stateless — git source of truth, идеально для GitOps (ArgoCD/Flux). (3) configMapGenerator с hash suffix — auto-rollout без manual checksum annotation hack. (4) Низкий learning curve — команда не учит Go templates. Helm overkill для in-house apps — templating layer добавляет complexity без значимых преимуществ. Helm побеждает когда: третья сторона chart (Prometheus, Grafana, cert-manager) с множеством conditionals и configurations.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-05-q2",
+      "type": "true-false",
+      "question": "Helm templates до рендеринга являются валидным YAML и могут быть применены напрямую через kubectl apply.",
+      "correctAnswer": false,
+      "explanation": "Helm templates содержат Go template directives ({{ .Values.replicaCount }}, {{- if .Values.ingress.enabled }} и т.д.) — это НЕ валидный YAML. kubectl не понимает {{ }} синтаксис, parse error на первой строке с template directive. Нужен render-этап: helm install / helm template / helm upgrade рендерят templates через Go templates engine, подставляют values, выводят валидный YAML. Только after render результат можно apply. Это фундаментальная разница с Kustomize, где исходные файлы всегда валидный YAML. Implications: (1) YAML linters не работают на templates. (2) Type errors detect-ятся runtime после render. (3) IDE syntax highlighting ограничен.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-05-q3",
+      "type": "multiple-choice",
+      "question": "Что делает паттерн 'Kustomize over Helm', и для какого случая он полезен?",
+      "options": [
+        { "id": "a", "text": "Заменяет Helm на Kustomize" },
+        { "id": "b", "text": "Использование Kustomize как обёртки над Helm chart. kustomization.yaml содержит helmCharts блок, который вызывает helm template для chart-а, потом Kustomize применяет patches к rendered output. Use case: используешь third-party chart (bitnami/nginx), но нужны env-specific tweaks, недоступные через chart values (nodeSelector с corporate labels, дополнительные annotations, специфические resources). Через Helm values недостижимо если разработчик не предусмотрел поле, но Kustomize patch может изменить любое поле rendered output" },
+        { "id": "c", "text": "Migration tool с Helm на Kustomize" },
+        { "id": "d", "text": "Не существует, это два разных tools" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Pattern: Kustomize over Helm. kustomization.yaml: helmCharts: [{name: nginx, repo: ..., version: 15.4.4, valuesFile: values.yaml}]. Kustomize под капотом запускает helm template на chart с указанными values, получает rendered YAML, применяет patches/transformers поверх. Final YAML applying-ется. Use case: standard third-party chart (Bitnami nginx) с tweaks, которых нет в chart values. Например, chart не предусматривает nodeSelector — Kustomize patch добавляет. Или нужно изменить security context, который chart hardcoded — patch меняет. Best of both: стандартизация на готовом chart + flexibility patches. Stateless (никаких Release Secrets — pure render + apply). GitOps-friendly.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-05-q4",
+      "type": "multiple-choice",
+      "question": "На CKAD задание: установить Helm chart bitnami/redis в namespace cache с replicaCount=3 и image.tag=7.2. Какая команда?",
+      "options": [
+        { "id": "a", "text": "helm deploy bitnami/redis --replicas 3 --image redis:7.2" },
+        { "id": "b", "text": "helm install my-redis bitnami/redis --namespace cache --create-namespace --set replicaCount=3 --set-string image.tag=7.2 (--set-string чтобы tag был string, иначе float 7.2). Verify: kubectl get all -n cache, helm list -n cache, helm status my-redis -n cache. Possible подводный камень: bitnami redis может требовать password — посмотри NOTES через helm get notes my-redis" },
+        { "id": "c", "text": "kubectl apply --helm bitnami/redis -r 3 -t 7.2" },
+        { "id": "d", "text": "helm setup bitnami/redis --config replicas=3" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Корректная команда: helm install <RELEASE_NAME> <CHART> [flags]. helm install my-redis bitnami/redis --namespace cache --create-namespace --set replicaCount=3 --set-string image.tag=7.2. Ключевые моменты: (1) <RELEASE_NAME> — произвольное имя для release (my-redis, web-cache, etc). (2) --namespace cache + --create-namespace если ns не существует. (3) --set для overrides values. (4) --set-string image.tag=7.2 — принудительно string, иначе Helm парсит 7.2 как float. (5) После install verify: kubectl get pods -n cache, helm list -n cache, helm status my-redis -n cache. (6) Bitnami charts часто generate password — посмотри NOTES (helm get notes my-redis) или kubectl get secret -n cache. Other options — несуществующие команды.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

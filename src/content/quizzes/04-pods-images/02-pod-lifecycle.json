@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "04-pods-images/02-pod-lifecycle",
+  "moduleId": "04-pods-images",
+  "_meta": {
+    "idPrefix": "k8s-m04-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m04-02-q1",
+      "type": "multiple-choice",
+      "question": "kubectl get pod показывает: 'app 0/1 Running 5 2m'. Где искать причину, по которой контейнер не Ready?",
+      "options": [
+        {
+          "id": "a",
+          "text": "В status.phase — оно явно скажет 'NotReady'."
+        },
+        {
+          "id": "b",
+          "text": "В status.containerStatuses (state.waiting / lastState.terminated) и в condition Ready/ContainersReady; затем kubectl logs --previous."
+        },
+        {
+          "id": "c",
+          "text": "Нужно сделать kubectl delete pod, тогда новый Pod покажет правильный статус."
+        },
+        {
+          "id": "d",
+          "text": "В spec.containers[].readinessGates — там единственный источник правды о Ready."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Phase = Running, READY = 0/1 значит phase даёт ноль информации. Реальное состояние — в containerStatuses (state + lastState), а conditions показывают почему Ready=False с reason/message. logs --previous добавляет логи прошлого падения.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-02-q2",
+      "type": "multiple-choice",
+      "question": "Контейнер lastState.terminated показывает: exitCode 137, reason OOMKilled. Что произошло?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Приложение само вызвало exit(137)."
+        },
+        {
+          "id": "b",
+          "text": "kubelet послал SIGTERM, и приложение корректно завершилось через 30 секунд."
+        },
+        {
+          "id": "c",
+          "text": "cgroup memory limit был превышен, kernel OOM-killer убил процесс через SIGKILL — отсюда 137 (128+9)."
+        },
+        {
+          "id": "d",
+          "text": "Узел перезагрузился, потерял Pod, восстановил его на другой ноде."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "exit 137 = 128 + 9 (SIGKILL). reason OOMKilled явно говорит: cgroup memory.max был достигнут, OOM-killer убил процесс в этом cgroup. Решение — увеличить memory limit или починить утечку.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-02-q3",
+      "type": "true-false",
+      "question": "Если terminationGracePeriodSeconds = 30, а preStop hook спит 25 секунд, у приложения остаётся 5 секунд на обработку SIGTERM.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "preStop hook вычитается из grace period. 30 - 25 = 5 секунд приложению на SIGTERM. Если не успеет — SIGKILL. Балансируйте: либо короче preStop, либо длиннее grace period.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-02-q4",
+      "type": "multiple-choice",
+      "question": "В какой последовательности kubelet удаляет Pod при kubectl delete?",
+      "options": [
+        {
+          "id": "a",
+          "text": "SIGKILL → SIGTERM → endpoints update → preStop."
+        },
+        {
+          "id": "b",
+          "text": "endpoints update → preStop → SIGTERM → ждём grace period → SIGKILL → cleanup volumes/IP."
+        },
+        {
+          "id": "c",
+          "text": "preStop → SIGKILL сразу, без SIGTERM."
+        },
+        {
+          "id": "d",
+          "text": "SIGTERM → endpoints update → preStop → SIGKILL."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный порядок: deletionTimestamp выставлен, endpoint controller убирает Pod из Services, kubelet вызывает preStop, потом SIGTERM в PID 1, ждёт terminationGracePeriodSeconds, если процесс жив — SIGKILL, затем CNI DEL и unmount volumes.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-02-q5",
+      "type": "multiple-choice",
+      "question": "Какое condition становится True последним при успешном старте Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "PodScheduled"
+        },
+        {
+          "id": "b",
+          "text": "Initialized"
+        },
+        {
+          "id": "c",
+          "text": "Ready"
+        },
+        {
+          "id": "d",
+          "text": "DisruptionTarget"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Порядок: PodScheduled (scheduler выбрал node) → Initialized (init containers завершились) → ContainersReady (обычные контейнеры прошли readinessProbe) → Ready (готов принимать трафик). DisruptionTarget — для удаления, не для старта.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

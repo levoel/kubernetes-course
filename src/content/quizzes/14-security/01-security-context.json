@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "14-security/01-security-context",
+  "moduleId": "14-security",
+  "_meta": {
+    "idPrefix": "k8s-m14-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m14-01-q1",
+      "type": "multiple-choice",
+      "question": "В spec.securityContext (Pod-level) положили capabilities: { drop: [ALL] }. Apiserver вернул ошибку валидации. Почему?",
+      "options": [
+        {
+          "id": "a",
+          "text": "capabilities поддерживается только при включённом privileged: true в Pod-level."
+        },
+        {
+          "id": "b",
+          "text": "Поле capabilities существует только в container-level SecurityContext (spec.containers[].securityContext). В PodSecurityContext этого поля нет."
+        },
+        {
+          "id": "c",
+          "text": "Нужно сначала создать ClusterRole с verb capabilities."
+        },
+        {
+          "id": "d",
+          "text": "В v1.35 capabilities полностью deprecated, нужно использовать seccompProfile."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "capabilities — container-level only. То же самое верно для privileged, allowPrivilegeEscalation, readOnlyRootFilesystem, procMount. Тип PodSecurityContext в API K8s не имеет этих полей. Решение — перенести в spec.containers[*].securityContext.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-01-q2",
+      "type": "multiple-choice",
+      "question": "Pod указан с runAsNonRoot: true, без runAsUser. Image — публичный nginx без USER директивы. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod успешно запустится — kubelet автоматически назначит non-root UID."
+        },
+        {
+          "id": "b",
+          "text": "Pod упадёт с CreateContainerConfigError: kubelet не может подтвердить non-root UID image, default — root."
+        },
+        {
+          "id": "c",
+          "text": "Pod запустится под UID 65534 (nobody) по умолчанию."
+        },
+        {
+          "id": "d",
+          "text": "kubectl apply вернёт ошибку валидации — runAsNonRoot требует runAsUser."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "runAsNonRoot: true заставляет kubelet проверить effective UID. Если image не указывает USER (или указывает root) — kubelet не имеет доказательства не-root, и Pod падает с CreateContainerConfigError. Production-pattern — связка runAsNonRoot: true + явный runAsUser: 1000.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-01-q3",
+      "type": "multiple-choice",
+      "question": "PV содержит 5 миллионов файлов. Старт Pod занимает минуты из-за рекурсивного chown. Какая опция SecurityContext поможет?",
+      "options": [
+        {
+          "id": "a",
+          "text": "runAsNonRoot: false — отключает chown."
+        },
+        {
+          "id": "b",
+          "text": "readOnlyRootFilesystem: true — пропускает chown read-only volumes."
+        },
+        {
+          "id": "c",
+          "text": "fsGroupChangePolicy: OnRootMismatch — chown пропускается если корень volume уже имеет нужный GID."
+        },
+        {
+          "id": "d",
+          "text": "supplementalGroups: [0] — добавляет root GID, обходит chown."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "fsGroupChangePolicy: OnRootMismatch (Pod-level) пропускает recursive chown если GID корня volume совпадает с fsGroup. Default policy Always chown'ит весь volume при каждом mount — для миллионов файлов это минуты. Pod-level only.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m14-01-q4",
+      "type": "true-false",
+      "question": "fsGroup можно установить и в Pod-level, и в container-level securityContext.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "fsGroup — Pod-level only. Это понятно из семантики: fsGroup применяется к volumes Pod, а не к процессам конкретного container. Тип container SecurityContext не имеет поля fsGroup.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m14-01-q5",
+      "type": "multiple-choice",
+      "question": "Какая комбинация полей делает Pod проходящим Pod Security Standard restricted (минимум)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "runAsUser: 1000, readOnlyRootFilesystem: true"
+        },
+        {
+          "id": "b",
+          "text": "runAsNonRoot: true, allowPrivilegeEscalation: false, capabilities.drop: [ALL], seccompProfile.type: RuntimeDefault"
+        },
+        {
+          "id": "c",
+          "text": "privileged: false, hostNetwork: false"
+        },
+        {
+          "id": "d",
+          "text": "capabilities.add: [NET_ADMIN], runAsUser: 1"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Restricted требует: runAsNonRoot true, allowPrivilegeEscalation false на каждом container, capabilities drop ALL (add разрешён только NET_BIND_SERVICE), seccompProfile RuntimeDefault или Localhost. readOnlyRootFilesystem рекомендуется, но не строгое требование restricted в core API.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+{
+  "lessonSlug": "09-ingress-gateway/05-ingress-vs-gateway",
+  "moduleId": "09-ingress-gateway",
+  "_meta": {
+    "idPrefix": "k8s-m09-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m09-05-q1",
+      "type": "true-false",
+      "question": "Ingress API в Kubernetes deprecated и будет удалён в одной из следующих минорных версий, поэтому надо срочно мигрировать всё на Gateway API.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Ingress API НЕ deprecated. Kubernetes SIG-Network явно подтверждает: Ingress остаётся stable и поддерживается, новые версии Kubernetes его не сломают. Gateway API — эволюция, дополнение, не замена. В Ingress просто не добавляются новые фичи (maintenance mode), но он продолжит работать в production кластерах. Никакого 'срочно мигрировать' нет — это процесс на годы, по мере необходимости.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-05-q2",
+      "type": "multiple-choice",
+      "question": "Команда платформы спрашивает: 'У нас 50 Ingress, всё работает. Стоит ли мигрировать на Gateway API?' Какой ответ корректнее?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да, срочно — Ingress скоро deprecate, и весь Kubernetes ecosystem уже на Gateway API."
+        },
+        {
+          "id": "b",
+          "text": "Нет — Ingress работает стабильно, Gateway API ничего лучше не даёт, выкиньте идею."
+        },
+        {
+          "id": "c",
+          "text": "Не сразу — Ingress работает и не deprecated. План: новые приложения писать на Gateway API; старые мигрировать постепенно когда там и так нужны изменения (новый rule, обновление TLS). 'Не чините то, что не сломано', но готовьтесь к Gateway API на горизонте 2-5 лет."
+        },
+        {
+          "id": "d",
+          "text": "Зависит от cloud-провайдера: на AWS — да (через ALB Controller), на GCP — нет."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Pragmatic strategy: параллельная работа. Большинство controllers (ingress-nginx с v1.13, Istio, Cilium) поддерживают оба API одновременно — нет необходимости 'big bang' migration. Старые Ingress остаются, новые проекты используют Gateway API. При необходимости значимых правок на старом Ingress (упёрлись в его ограничения, нужен L4 или canary) — мигрируйте именно его. За 1-2 года 80% инфраструктуры естественным образом перейдёт на Gateway API.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-05-q3",
+      "type": "multiple-choice",
+      "question": "Какие из этих сценариев — сильный business case для миграции с Ingress на Gateway API?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Простой web-app с одним host и тремя path. Всё работает."
+        },
+        {
+          "id": "b",
+          "text": "Нужно роутить TCP (PostgreSQL на 5432) и UDP (custom protocol) через тот же entry point, что HTTP — Ingress этого не умеет в принципе."
+        },
+        {
+          "id": "c",
+          "text": "Хочется выглядеть современно перед командой."
+        },
+        {
+          "id": "d",
+          "text": "В кластере 3 разных приложения с одним и тем же routing rules."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Сильные business cases — это там, где Ingress принципиально не справляется: L4 routing (TCPRoute, UDPRoute), native gRPC matching (GRPCRoute), cross-namespace routing с ReferenceGrant, role separation для нескольких team-ов, native canary через weight. Если у вас простой HTTP без этих требований — Ingress нормально работает, миграция overkill. 'Хочется быть на современной технологии' — слабый аргумент в продакшен-инфраструктуре.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-05-q4",
+      "type": "multiple-choice",
+      "question": "ingress2gateway — что это и каковы его ограничения?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это CLI tool, который автоматически конвертирует Ingress объекты в Gateway+HTTPRoute YAML. Ограничение: vendor-specific annotations (nginx.ingress.kubernetes.io/*) не транслируются автоматически — их нужно переписать вручную через filters Gateway API, потому что их семантика не стандартизирована."
+        },
+        {
+          "id": "b",
+          "text": "Это альтернативный controller вместо ingress-nginx — он напрямую поддерживает оба API."
+        },
+        {
+          "id": "c",
+          "text": "Это deprecated проект, который больше не работает."
+        },
+        {
+          "id": "d",
+          "text": "Это feature gate Kubernetes, который надо включить на API server."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "ingress2gateway — open-source CLI (kubernetes-sigs/ingress2gateway). Читает Ingress объекты в кластере, генерирует эквивалентные Gateway + HTTPRoute. Хорошо справляется с базовыми rules (host, path, pathType, TLS), но annotations — это vendor-specific extensions, которые tool не может транслировать (`rewrite-target` ingress-nginx и аналогичная функциональность Traefik — это разные annotations и разная семантика). Annotations придётся переписать вручную через Gateway API filters (URLRewrite, RequestHeaderModifier).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-05-q5",
+      "type": "true-false",
+      "question": "На CKAD v1.33 экзамене Gateway API упоминается в curriculum, поэтому встретится в задачах чаще, чем Ingress.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Curriculum упоминает Gateway API с v1.33, но в реальных задачах Ingress всё ещё встречается значительно чаще. Это объяснимо: Ingress установлен везде, простой, имеет imperative shortcut (`kubectl create ingress`), знаком всем. Gateway API — concept-level знание + способность прочитать YAML и создать простой HTTPRoute. На время экзамена основная expertise должна быть в Ingress; Gateway API — для concept questions и небольшого hands-on.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

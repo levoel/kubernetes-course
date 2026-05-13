@@ -1,0 +1,316 @@
+---
+title: "Жизненный цикл Pod"
+description: "Pod phase, conditions, containerStatuses, exit codes, graceful shutdown, preStop hooks, диагностика статуса"
+order: 2
+difficulty: "advanced"
+estimatedTime: 25
+topics: ["Pod lifecycle", "phase", "conditions", "containerStatuses", "graceful shutdown", "preStop"]
+---
+
+# Жизненный цикл Pod
+
+Когда `kubectl get pods` показывает `nginx-7d5c5 0/1 Running`, это значит ровно две вещи: Pod в фазе `Running`, и ноль контейнеров из одного готовы. Этого недостаточно, чтобы понять, что происходит. Реальная информация о состоянии живёт в трёх местах: `status.phase`, `status.conditions` и `status.containerStatuses`. Этот урок — про то, как читать эти поля, какие переходы между состояниями возможны и какие коды ошибок встречаются на CKAD-экзамене и в продакшене каждый день.
+
+---
+
+## Phase: high-level состояние
+
+`status.phase` — это **обобщающее** поле с пятью возможными значениями. Оно отвечает на вопрос «что в целом происходит с этим Pod», но не на «почему».
+
+<DiagramContainer title="Pod phase transitions" color="indigo">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Pending" tooltip="Объект Pod создан в etcd, но не все контейнеры запущены. Возможные причины: scheduler ещё не выбрал node, image тянется, init container ещё работает, нет доступного PV.">
+        Pending
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="контейнеры стартанули" />
+    <FlowRow>
+      <DataBox label="Running" tooltip="Pod назначен на node, минимум один контейнер запущен или перезапускается. Не означает 'всё хорошо' — означает 'kubelet пытается'.">
+        Running
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="Succeeded" tooltip="Все контейнеры завершились с exit code 0 и не будут перезапущены (restartPolicy: OnFailure или Never). Финальное состояние для Job.">
+        Succeeded
+      </DataBox>
+      <DataBox label="Failed" tooltip="Все контейнеры завершились, хотя бы один — с non-zero exit code. Финальное состояние при restartPolicy: Never.">
+        Failed
+      </DataBox>
+      <DataBox label="Unknown" tooltip="API server не может получить статус: kubelet потерял связь, node NotReady. Редкое состояние, требует разбираться с node, а не с Pod.">
+        Unknown
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+Важно: `Running` — это **не** «приложение работает». Это «kubelet видит, что контейнеры либо запущены, либо ожидают перезапуска». CrashLoopBackOff живёт внутри Running phase — контейнер падает и перезапускается, Pod при этом остаётся в Running.
+
+```bash
+kubectl get pod nginx -o jsonpath='{.status.phase}'
+# Running
+```
+
+---
+
+## Conditions: булевы флаги с причинами
+
+`status.conditions` — это массив структурированных условий. Каждое condition — это `type / status (True|False|Unknown) / reason / message / lastTransitionTime`. Это самый полезный источник информации при диагностике.
+
+| condition type | что означает |
+|---|---|
+| `PodScheduled` | Scheduler выбрал node, `spec.nodeName` записан |
+| `Initialized` | Все init containers завершились успешно |
+| `ContainersReady` | Все обычные контейнеры прошли свой `readinessProbe` (или если probe нет — просто запустились) |
+| `Ready` | Pod готов принимать трафик. Обычно совпадает с ContainersReady, но может отличаться при `readinessGates` |
+| `DisruptionTarget` | Pod помечен для terminated controller-ом, eviction-ом или scheduler-ом. Status=True означает «сейчас будут убивать» |
+
+```bash
+kubectl get pod nginx -o jsonpath='{.status.conditions}' | jq
+```
+
+Пример вывода для Pod, который висит в Pending:
+
+```json
+[
+  {
+    "type": "PodScheduled",
+    "status": "False",
+    "reason": "Unschedulable",
+    "message": "0/3 nodes are available: 3 Insufficient memory."
+  }
+]
+```
+
+Этот message — прямой ответ на вопрос «почему мой Pod в Pending». Не надо гуглить — надо посмотреть в `status.conditions`.
+
+<Callout type="tip">
+Команда быстрой диагностики: `kubectl describe pod <name>` показывает conditions и events в человекочитаемом виде. `kubectl get pod <name> -o yaml` — полный snapshot для глубокого разбора.
+</Callout>
+
+---
+
+## containerStatuses: что с каждым контейнером
+
+Третий ключевой массив — `status.containerStatuses`. Один элемент на каждый контейнер в Pod. Поля:
+
+- `name` — имя контейнера из spec
+- `image` / `imageID` — какой образ запущен (imageID — digest)
+- `containerID` — runtime ID (например, `containerd://abc123...`)
+- `ready` — прошёл readinessProbe
+- `restartCount` — сколько раз kubelet перезапускал
+- `state` — текущее состояние: `waiting`, `running`, `terminated`
+- `lastState` — предыдущее состояние (полезно когда контейнер только что перезапустился)
+
+```yaml
+containerStatuses:
+- name: app
+  image: myapp:1.0
+  ready: false
+  restartCount: 5
+  state:
+    waiting:
+      reason: CrashLoopBackOff
+      message: back-off 40s restarting failed container
+  lastState:
+    terminated:
+      exitCode: 137
+      reason: OOMKilled
+      startedAt: "2026-05-13T10:00:00Z"
+      finishedAt: "2026-05-13T10:00:42Z"
+```
+
+В этом примере вся история боли: `state.waiting.reason: CrashLoopBackOff` (сейчас ждём), `lastState.terminated.reason: OOMKilled, exitCode: 137` (предыдущий запуск убит OOM Killer). Чинить нужно лимит памяти, а не «передеплоить».
+
+---
+
+## State: waiting — типичные reasons
+
+Когда контейнер в `state.waiting`, в `reason` будет одно из:
+
+| reason | что произошло |
+|---|---|
+| `ContainerCreating` | kubelet запустил создание (CNI выдаёт IP, mount volumes). Нормальное короткое состояние. |
+| `PodInitializing` | Init containers ещё не закончили. |
+| `ImagePullBackOff` | Не удаётся pull образ, kubelet ждёт перед retry. См. урок про imagePullPolicy. |
+| `ErrImagePull` | Свежая ошибка pull (до перехода в backoff). |
+| `CrashLoopBackOff` | Контейнер падает после старта, kubelet ждёт backoff. |
+| `CreateContainerConfigError` | Ошибка в конфигурации Pod: ссылка на несуществующий Secret/ConfigMap, неправильный env. Pod не запустится, пока конфиг не починят. |
+| `CreateContainerError` | Runtime отверг создание (например, USER 1000 при readOnly rootfs не может писать). |
+| `InvalidImageName` | Имя образа не парсится. |
+
+---
+
+## State: terminated — exit codes
+
+Когда контейнер в `state.terminated`, поле `reason` плюс `exitCode` рассказывают, как он умер.
+
+<DiagramContainer title="Exit codes, которые нужно знать" color="amber">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="exit 0" tooltip="Нормальное завершение. reason: Completed. Для Job это значит успех, для Deployment Pod — restart согласно policy (Always — перезапустится).">
+        0 — Completed
+      </DataBox>
+      <DataBox label="exit 1" tooltip="Generic error. Приложение вышло с ошибкой. reason: Error. Смотрите kubectl logs для деталей.">
+        1 — Error
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="exit 137" tooltip="128 + 9 (SIGKILL). Kernel убил процесс. В K8s две причины: (1) OOMKilled — превышен memory limit; (2) eviction — kubelet вытеснил Pod при нехватке ресурсов на node. Reason покажет какое именно.">
+        137 — SIGKILL (OOM / evict)
+      </DataBox>
+      <DataBox label="exit 143" tooltip="128 + 15 (SIGTERM). Процесс получил graceful shutdown, обработал и вышел. Нормально при scale-down, rolling update, kubectl delete pod.">
+        143 — SIGTERM
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="reason: OOMKilled" tooltip="cgroup memory.max превышен, kernel OOM-killer убил процесс в этом cgroup. Решение: увеличить memory limit или починить утечку.">
+        OOMKilled
+      </DataBox>
+      <DataBox label="reason: DeadlineExceeded" tooltip="Job activeDeadlineSeconds истёк или Pod terminationGracePeriodSeconds истёк во время SIGTERM — kubelet послал SIGKILL.">
+        DeadlineExceeded
+      </DataBox>
+      <DataBox label="reason: ContainerCannotRun" tooltip="Runtime не смог запустить контейнер: например, command не существует в образе, или USER не имеет прав на entrypoint.">
+        ContainerCannotRun
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+`OOMKilled` особенно коварен: процесс убит мгновенно, никаких логов о причине вы не увидите. Логи приложения оборваны посередине. Поэтому 137 + reason — единственный сигнал.
+
+---
+
+## Killer момент: что гуглить при `0/1 Running`
+
+Допустим, вы видите:
+
+```
+NAME             READY   STATUS    RESTARTS   AGE
+backend-7d8     0/1     Running   3          2m
+```
+
+`0/1` — ноль контейнеров готовы из одного. `Running` — phase. `3` — три рестарта. Алгоритм:
+
+```bash
+# 1. Conditions: какое именно условие False и почему
+kubectl get pod backend-7d8 -o yaml | yq '.status.conditions'
+
+# 2. containerStatuses: lastState поможет понять прошлые падения
+kubectl get pod backend-7d8 -o yaml | yq '.status.containerStatuses'
+
+# 3. Логи текущего контейнера
+kubectl logs backend-7d8
+
+# 4. Логи ПРЕДЫДУЩЕГО запуска — самое важное при CrashLoopBackOff
+kubectl logs backend-7d8 --previous
+
+# 5. Events: что K8s видел вокруг этого Pod
+kubectl describe pod backend-7d8
+```
+
+`--previous` — это самая частая забываемая команда CKAD. Когда контейнер сейчас не запущен (CrashLoopBackOff между запусками), обычный `kubectl logs` ничего не покажет. `--previous` достаёт логи прошлого упавшего инстанса.
+
+<Callout type="warning">
+В Pod с несколькими контейнерами `kubectl logs <pod>` без флага `-c <container>` берёт логи **первого** контейнера в spec. Если у вас sidecar и app, и упал app — без `-c app` вы можете смотреть не туда.
+</Callout>
+
+---
+
+## Termination flow: как Pod умирает
+
+`kubectl delete pod`, scale-down, rolling update — все приводят к одинаковой последовательности:
+
+<DiagramContainer title="Graceful shutdown Pod" color="rose">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="1. Delete request" tooltip="kubectl или controller отправляет DELETE в API server. Pod получает deletionTimestamp в metadata. Условие DisruptionTarget может стать True.">
+        DELETE → deletionTimestamp
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="2. Endpoints обновляются" tooltip="EndpointsSlice controller убирает Pod из endpoints соответствующих Services. Параллельно kube-proxy/Cilium обновляют iptables/eBPF. Новый трафик к Pod не идёт.">
+        Pod выводится из Services
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="3. preStop hook" tooltip="Если задан spec.containers[].lifecycle.preStop, kubelet вызывает его СИНХРОННО. Hook должен успеть до terminationGracePeriodSeconds. Только потом — SIGTERM.">
+        preStop hook (если есть)
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="4. SIGTERM" tooltip="kubelet шлёт SIGTERM процессу PID 1 в контейнере. Приложение должно: остановить приём новых соединений, дослужить in-flight, закрыть БД, exit 0. Получит exit 143.">
+        SIGTERM → процесс PID 1
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="ждём terminationGracePeriodSeconds (default 30s)" />
+    <FlowRow>
+      <DataBox label="5. SIGKILL" tooltip="Если процесс не вышел за grace period — kubelet шлёт SIGKILL. Никакой возможности перехватить, мгновенная смерть. Exit code 137. Логи могут быть обрезаны.">
+        SIGKILL (через grace period)
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="6. Cleanup" tooltip="kubelet вызывает CNI DEL (отдаёт IP), отмонтирует volumes, удаляет sandbox. API server удаляет объект Pod из etcd.">
+        Cleanup → объект удаляется
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60   # default 30, можно увеличить
+  containers:
+  - name: app
+    image: myapp:1.0
+    lifecycle:
+      preStop:
+        exec:
+          command: ["/bin/sh", "-c", "nginx -s quit; sleep 5"]
+```
+
+---
+
+## preStop hook: для чего реально нужен
+
+Логичный вопрос: зачем `preStop`, если приложение всё равно получит SIGTERM и должно само обработать graceful shutdown? Две настоящих причины:
+
+1. **Legacy-приложения**, которые не обрабатывают SIGTERM (вышли — и всё). Для них preStop запускает shell-команду, которая шлёт правильный сигнал или зовёт API: `nginx -s quit`, `kill -SIGUSR1 $(pidof envoy)`.
+2. **Race condition с Endpoints**: между удалением Pod из endpoints (шаг 2) и закрытием соединений приложением (шаг 4) есть микро-окно, когда kube-proxy на других нодах ещё может слать трафик. Стандартный паттерн — `preStop: sleep 5` или `sleep 10`, чтобы дать kube-proxy на всех нодах обновить правила, и только потом отправить SIGTERM.
+
+```yaml
+lifecycle:
+  preStop:
+    exec:
+      command: ["sleep", "10"]
+```
+
+Это «сэндвич» с traffic draining — известный production-паттерн.
+
+<Callout type="warning">
+preStop вычитается из terminationGracePeriodSeconds. Если grace period = 30s, а preStop спит 25 секунд, у приложения остаётся 5 секунд на SIGTERM — может не успеть. Балансируйте.
+</Callout>
+
+---
+
+<KnowledgeCheck
+  question="Pod в фазе Running, но READY показывает 0/1. Какое поле API расскажет, почему контейнер не Ready?"
+  answer="status.containerStatuses[0] — там state.waiting.reason или информация о failed readinessProbe. Также проверяйте status.conditions — condition Ready будет False с причиной."
+/>
+
+<KnowledgeCheck
+  question="Контейнер последний раз умер с exitCode 137 и reason OOMKilled. Что делать?"
+  answer="Увеличить spec.containers[].resources.limits.memory или починить утечку памяти в приложении. exit 137 (SIGKILL) от OOM-killer означает, что cgroup memory limit превышен. kubectl logs не покажет причину — процесс был убит мгновенно."
+/>
+
+<KnowledgeCheck
+  question="Зачем добавлять preStop с sleep 10 в Pod, если приложение умеет обрабатывать SIGTERM?"
+  answer="Чтобы дать kube-proxy на других node-ах обновить iptables/eBPF и убрать Pod из endpoint slices ДО того, как приложение начнёт graceful shutdown. Иначе в окне между deletionTimestamp и SIGTERM на Pod может прилететь свежий трафик, который потеряется. Sleep 10 закрывает race."
+/>

@@ -1,0 +1,263 @@
+{
+  "lessonSlug": "03-kubectl-api/_exam",
+  "moduleId": "03-kubectl-api",
+  "examTitle": "Экзамен: kubectl и Kubernetes API",
+  "passThreshold": 70,
+  "_meta": {
+    "idPrefix": "k8s-m03-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m03-exam-q1",
+      "type": "multiple-choice",
+      "question": "В одну строку: чем kubectl является с точки зрения сетевой архитектуры?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Демон, который держит persistent connection с cluster"
+        },
+        {
+          "id": "b",
+          "text": "HTTP-клиент над Kubernetes REST API. Читает credentials из kubeconfig, формирует HTTPS-запросы на /api/v1/... и /apis/<group>/.../... apiserver-а, парсит JSON-ответы. Stateless, никаких local БД. Вся 'магия' kubectl — это умное построение URL и форматирование ответов"
+        },
+        {
+          "id": "c",
+          "text": "gRPC-клиент с binary протоколом"
+        },
+        {
+          "id": "d",
+          "text": "Системный сервис, работающий через D-Bus"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 04-explain-api-resources",
+      "explanation": "kubectl — обычный HTTP-клиент. Когда вы запускаете 'kubectl get pods', он: (1) Читает ~/.kube/config — оттуда server URL, credentials, current-namespace. (2) Строит URL: для core ресурсов — /api/v1/namespaces/<ns>/pods, для остальных — /apis/<group>/<version>/.... (3) Открывает TLS-соединение с server URL (port обычно 6443). (4) Отправляет HTTP запрос с заголовком Authorization: Bearer <token> или client-cert. (5) Парсит JSON-ответ (или Table формат для table view). (6) Форматирует. Никакого persistent state, никакой local БД, никакого daemon. Stateless tool, который можно запустить из CI без подготовки. Понимание этого снимает магию: 'kubectl не работает' декомпозируется в 'TLS handshake fail' (CA), '401' (token), '403' (RBAC), '404' (resource не существует), 'connection timeout' (apiserver недоступен). Каждое лечится конкретно.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-exam-q2",
+      "type": "multiple-choice",
+      "question": "У вас CKAD-окружение с 6 cluster-ами и одной shell-сессией. Каждая задача начинается с 'Set Configuration Context: kubectl config use-context k8s'. Что произойдёт, если вы решили задачу 4, забыв выполнить use-context?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ничего страшного"
+        },
+        {
+          "id": "b",
+          "text": "Все действия применятся в cluster предыдущей задачи. Проверочный скрипт ищет решение в cluster задачи 4 — не находит — 0 баллов. Плюс cluster предыдущей задачи 'засорён' лишними объектами"
+        },
+        {
+          "id": "c",
+          "text": "kubectl откажется работать"
+        },
+        {
+          "id": "d",
+          "text": "Решение проверится по логу"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 03-contexts-namespaces — правило CKAD",
+      "explanation": "Это самая распространённая причина провала CKAD. Окружение с несколькими кластерами, current-context остаётся от прошлой задачи если не переключить явно. Привычка: каждая задача — first command 'kubectl config use-context <name>', сразу за ней 'kubectl config current-context' для проверки. На реальной работе можно настроить kube-ps1 (показывает context в prompt), но на CKAD это недоступно. Альтернатива — использовать --context=<name> явно в каждой команде, тогда даже если current-context переключился случайно, конкретная команда пойдёт куда надо. В реальном prod особенно важно для destructive команд (delete namespace, delete pv) — явный --context=eks-prod обязывает прочитать и подтвердить, в какой именно cluster идёт операция.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-exam-q3",
+      "type": "multiple-choice",
+      "question": "kubectl apply -f deploy.yaml второй раз (idempotency). YAML не менялся, в etcd объект существует. Какой HTTP-запрос отправляется на apiserver?",
+      "options": [
+        {
+          "id": "a",
+          "text": "POST /apis/apps/v1/.../deployments — создание заново"
+        },
+        {
+          "id": "b",
+          "text": "GET deployment (для получения actual + last-applied annotation), потом PATCH с пустым или минимальным patch (если ничего не изменилось — patch=null, kubectl выводит 'unchanged'). apply всегда делает 3-way merge: desired vs last-applied vs actual"
+        },
+        {
+          "id": "c",
+          "text": "DELETE + POST для пересоздания"
+        },
+        {
+          "id": "d",
+          "text": "Никакого запроса — kubectl сам понимает, что менять нечего"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 02-imperative-vs-declarative — 3-way merge",
+      "explanation": "kubectl apply всегда выполняет 3-way merge независимо от того, изменилось что-то или нет. Алгоритм: (1) GET текущий объект и его annotation kubectl.kubernetes.io/last-applied-configuration. (2) Сравнить три версии: desired (новый YAML), last-applied (старый YAML из annotation), actual (etcd). (3) Построить strategic merge patch. (4) Если patch пустой — kubectl выводит 'unchanged' и НЕ делает HTTP запрос на запись (но GET был всегда). Если patch не пустой — PATCH /<resource>. Это и есть idempotency: одинаковый input — одинаковый output, повторение без побочных эффектов. Можно увидеть в kubectl -v=8 apply -f deploy.yaml: GET — получили текущее, потом возможно PATCH или просто 'unchanged' без записи. Server-side apply работает похоже, но управление ownership полей делает apiserver через managedFields, а не kubectl через annotation.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-exam-q4",
+      "type": "multiple-choice",
+      "question": "На CKAD нужно создать Pod с image nginx:1.27, в namespace `prod`, с label app=web, requests cpu=200m memory=256Mi. Самый быстрый workflow?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Открыть kubernetes.io, скопировать template, заменить значения, apply"
+        },
+        {
+          "id": "b",
+          "text": "k -n prod run web --image=nginx:1.27 -l app=web $do > pod.yaml. vim pod.yaml — добавить resources.requests блок. k apply -f pod.yaml. Imperative+dry-run за 5 секунд даёт 80% YAML, vim правит ту малую часть, что не покрывается флагами"
+        },
+        {
+          "id": "c",
+          "text": "Написать YAML с нуля — поля знаю наизусть"
+        },
+        {
+          "id": "d",
+          "text": "Использовать helm chart"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 02-imperative-vs-declarative — CKAD стратегия",
+      "explanation": "Это эталонный CKAD-паттерн. kubectl run покрывает image, name, namespace, labels. --dry-run=client -o yaml не отправляет запрос, выводит готовый YAML на stdout. Перенаправление в файл, vim для добавления того, что нет среди CLI флагов (resources, env, volumes, probes, livenessProbe), apply для применения. Время: 5 сек на dry-run + 30 сек на vim + 2 сек apply = ~60 секунд. Альтернативы хуже: (a) переключения в браузер и поиск шаблона = минуты; (c) ручное написание = ошибки в отступах YAML и забытые обязательные поля (selector в Deployment, например); (d) helm overkill для одной задачи. Бонус: $do — environment variable, экспортированный в начале экзамена как 'export do=\"--dry-run=client -o yaml\"', экономит набор флагов в каждой команде. Этот паттерн повторяется на 80% задач CKAD.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-exam-q5",
+      "type": "multiple-choice",
+      "question": "Pod в namespace `frontend` обращается к Service `redis` в namespace `cache`. Какие DNS-имена СРАБОТАЮТ?",
+      "options": [
+        {
+          "id": "a",
+          "text": "redis (короткое имя из соседнего namespace)"
+        },
+        {
+          "id": "b",
+          "text": "redis.cache (с указанием namespace), redis.cache.svc.cluster.local (полное FQDN). НЕ сработают: 'redis' (search domain первым пробует frontend.svc.cluster.local, там нет такого Service), 'cache.redis' (неправильный порядок)"
+        },
+        {
+          "id": "c",
+          "text": "Любые из перечисленных"
+        },
+        {
+          "id": "d",
+          "text": "Нужен ExternalName Service для cross-namespace"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 03-contexts-namespaces — DNS",
+      "explanation": "CoreDNS использует search domains из /etc/resolv.conf Pod-а. По умолчанию: 'search <pod-namespace>.svc.cluster.local svc.cluster.local cluster.local'. Короткое 'redis' автоматически дополняется до redis.frontend.svc.cluster.local — там нет Service redis в frontend → fail. Чтобы дотянуться до cache namespace, нужно явное упоминание: 'redis.cache' дополняется до redis.cache.svc.cluster.local — Pop-резолв находит Service в cache namespace. 'redis.cache.svc.cluster.local' — полное FQDN тоже работает. Это намеренное design: имена внутри namespace локальны, cross-namespace требует явности. Это снижает риск случайного обращения не туда. ExternalName Service нужен для другого: алиас на внешний DNS-имя (типа aws RDS endpoint), не для cross-namespace cluster Services.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-exam-q6",
+      "type": "multiple-choice",
+      "question": "kubectl ведёт себя странно — apply выдаёт 'unknown field'. Документация неподходит, потому что не уверены, какое поле правильное. Что использовать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Открыть исходный код Kubernetes"
+        },
+        {
+          "id": "b",
+          "text": "kubectl explain <resource>.<path> --recursive. Это работает на cluster-side: kubectl скачивает OpenAPI schema c /openapi/v3 и показывает все поля. Recursive разворачивает вложенные структуры. За 30 секунд понятна вся структура без открытия документации"
+        },
+        {
+          "id": "c",
+          "text": "Подождать и попробовать снова"
+        },
+        {
+          "id": "d",
+          "text": "Сделать kubectl apply --validate=false"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 04-explain-api-resources — explain",
+      "explanation": "kubectl explain — главный документационный инструмент. Источник правды — OpenAPI schema самого cluster, скачивается с /openapi/v3. Работает offline после первого запроса (кэш). Команды: kubectl explain pod — корневая структура, kubectl explain pod.spec — углубление, kubectl explain pod.spec.containers --recursive — все поля контейнера. Особенно полезно --recursive для navigation: developing memory 'allowPrivilegeEscalation' или 'allowPrivilegeEscalating'? kubectl explain pod.spec.containers.securityContext --recursive сразу покажет правильное имя. Работает для CRD: установили оператор cert-manager — kubectl explain certificate.cert-manager.io --recursive показывает схему Certificate. apply --validate=false (вариант d) ОПАСНО: пропускает client-side валидацию, и неправильное поле уйдёт на apiserver, где может быть тихо отброшено (для unknown fields apiserver по умолчанию warning, не error).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-exam-q7",
+      "type": "true-false",
+      "question": "Для cluster-scoped ресурсов (Node, PersistentVolume, ClusterRole) команды kubectl с флагом -n <namespace> работают так же как без него — namespace игнорируется.",
+      "correctAnswer": "true",
+      "studyHint": "Повторите 03-contexts-namespaces — cluster-scoped",
+      "explanation": "Cluster-scoped ресурсы не имеют namespace в metadata, они существуют глобально в cluster. Поэтому фильтр по namespace бессмыслен для них, и kubectl его игнорирует: kubectl get nodes -n dev == kubectl get nodes == kubectl get nodes -A. Это касается всех cluster-scoped: Node, Namespace, PersistentVolume, ClusterRole, ClusterRoleBinding, StorageClass, IngressClass, PriorityClass, CustomResourceDefinition, APIService. Опасный аспект: 'kubectl delete pv my-pv -n dev' звучит как локальная операция в namespace dev, но это глобальное удаление PV. На прод этим могут пользоваться по ошибке. Защита: для destructive команд используйте явное подтверждение, и помните, что -n не защищает cluster-scoped ресурсы. RBAC соответственно: права на cluster-scoped ресурсы даются через ClusterRole + ClusterRoleBinding, не Role+RoleBinding (последние работают только в namespace).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-exam-q8",
+      "type": "multiple-choice",
+      "question": "В .bashrc для CKAD-подготовки прописан полный пакет: alias k=kubectl, completion, export do и export now. Что сделает команда `k delete pod web $now`?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Удалит Pod web с graceful shutdown (default 30 сек)"
+        },
+        {
+          "id": "b",
+          "text": "Раскроется в kubectl delete pod web --grace-period=0 --force. Это immediate delete: kubelet не получает SIGTERM, etcd удаляет Pod object сразу. Используется для застрявших pod-ов или когда нужно немедленно пересоздать (изменение immutable spec)"
+        },
+        {
+          "id": "c",
+          "text": "Ничего не сделает — синтаксис неверный"
+        },
+        {
+          "id": "d",
+          "text": "Удалит namespace 'web'"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 05-environment-setup — aliases",
+      "explanation": "Bash расширяет $now в его значение перед выполнением. export now='--grace-period=0 --force' → command становится 'k delete pod web --grace-period=0 --force' → alias k=kubectl → 'kubectl delete pod web --grace-period=0 --force'. Эффект: --grace-period=0 говорит apiserver-у не ждать SIGTERM/preStop hook, --force говорит kubelet удалить из etcd немедленно без подтверждения от node. Это используется когда: (1) Pod stuck в Terminating и не уходит. (2) Нужно немедленно пересоздать (изменение immutable spec, например labels selector). (3) Node умер и kubelet там никогда не подтвердит удаление — без --force Pod останется в Terminating вечно. ОПАСНО для stateful workloads: PVC может остаться attached на удалённой Pod, и StatefulSet не сможет создать новую replica с тем же ordinal. В labs/CKAD безопасно для stateless Pod-ов. В проде используйте только осознанно.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-exam-q9",
+      "type": "multiple-choice",
+      "question": "kubectl делает HTTP-запросы. Чтобы увидеть точный URL, headers и body запроса для отладки, какой флаг использовать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "-v=2 (info)"
+        },
+        {
+          "id": "b",
+          "text": "-v=6 (URLs+methods), -v=8 (+headers+bodies), -v=9 (+curl-эквивалент). Это встроенный verbose logging для отладки. На -v=9 можно скопировать сгенерированную curl-команду и запустить отдельно для проверки"
+        },
+        {
+          "id": "c",
+          "text": "--debug"
+        },
+        {
+          "id": "d",
+          "text": "kubectl logs"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 04-explain-api-resources — -v levels",
+      "explanation": "kubectl -v=<N> — стандартный verbosity для отладки HTTP-взаимодействия с apiserver. Уровни (из исходников klog): 0 default, 1 minimal, 2 status, 4 debug, 6 HTTP URLs+methods, 7 +request headers, 8 +request+response bodies, 9 +curl equivalent. Для большинства проблем достаточно -v=6 или -v=8. Пример: kubectl -v=8 get pods. Вы увидите 'GET https://10.0.0.1:6443/api/v1/namespaces/default/pods?limit=500', Authorization: Bearer <замаскирован>, User-Agent: kubectl/v1.35.0, Response Status: 200 OK, Response Body: {...}. Если 401 — token истёк. 403 — RBAC. 404 — ресурса нет. 500 — apiserver bug. -v=9 дополнительно выдаёт строку 'curl -v -XGET ...' — можно скопировать и запустить отдельно. Если curl работает, а kubectl нет — баг в kubectl. Если оба не работают — auth/network проблема. Это инструмент 1-го выбора при 'kubectl странно себя ведёт'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-exam-q10",
+      "type": "multiple-choice",
+      "question": "В YAML manifest указано apiVersion: apps/v1, kind: Deployment. Какой REST endpoint apiserver обработает POST для создания этого объекта?",
+      "options": [
+        {
+          "id": "a",
+          "text": "/api/v1/deployments"
+        },
+        {
+          "id": "b",
+          "text": "/apis/apps/v1/namespaces/<namespace>/deployments. Для named API groups путь начинается с /apis (с 's'), затем group/version/namespaces/<ns>/resource-name. Для core group (v1) — /api/v1/namespaces/<ns>/<resource> (без 's' в /api). Это историческое разделение"
+        },
+        {
+          "id": "c",
+          "text": "/v1/apps/deployments"
+        },
+        {
+          "id": "d",
+          "text": "kube/apps/deployments"
+        }
+      ],
+      "correctAnswer": "b",
+      "studyHint": "Повторите 04-explain-api-resources — REST endpoints",
+      "explanation": "Kubernetes REST API имеет два префикса. /api/v1/... — это legacy core group (apiVersion: v1): Pod, Service, ConfigMap, Secret, Namespace, Node, PersistentVolume, PersistentVolumeClaim, Endpoints, Event, ResourceQuota, LimitRange, ServiceAccount. /apis/<group>/<version>/... — все остальные groups: apps/v1 (Deployment, StatefulSet, DaemonSet, ReplicaSet), batch/v1 (Job, CronJob), networking.k8s.io/v1 (Ingress, NetworkPolicy), rbac.authorization.k8s.io/v1 (Role, RoleBinding, ClusterRole, ClusterRoleBinding), storage.k8s.io/v1 (StorageClass), apiextensions.k8s.io/v1 (CustomResourceDefinition). Для namespace-scoped ресурсов в path есть /namespaces/<ns>/, для cluster-scoped — нет. Можно посмотреть через kubectl get --raw '/apis/apps/v1/namespaces/default/deployments' или через kubectl -v=8 apply -f deploy.yaml — там в логе видно path. Полное знание URL pattern полезно для написания custom controllers и operators, которые делают raw API requests.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

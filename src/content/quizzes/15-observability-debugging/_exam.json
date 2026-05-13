@@ -1,0 +1,144 @@
+{
+  "lessonSlug": "15-observability-debugging/_exam",
+  "moduleId": "15-observability-debugging",
+  "_meta": {
+    "idPrefix": "k8s-m15-exam",
+    "description": "Module-wide exam: 10 hard questions covering all lessons. IDs: k8s-m15-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m15-exam-q1",
+      "type": "multiple-choice",
+      "question": "Pod находится в CrashLoopBackOff. Ты заметил это через 30 минут после первого падения. Какое утверждение про доступные диагностические данные ВЕРНО?",
+      "options": [
+        { "id": "a", "text": "kubectl logs --previous покажет оригинальную причину первого крэша" },
+        { "id": "b", "text": "kubelet хранит только ОДНУ previous-копию логов на контейнер. За 30 минут произошло множество restart-ов, и каждый затирал предыдущий log buffer — оригинальная причина потеряна. --previous покажет только последний предыдущий instance, не первый. Также события Failed/BackOff могли быть GC-нуты (TTL=1h)" },
+        { "id": "c", "text": "Events живут вечно, их всегда можно получить" },
+        { "id": "d", "text": "Логи восстанавливаются автоматически из etcd" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Два независимых механизма теряют данные за длинные интервалы: (1) Container runtime ротирует логи — kubelet даёт --previous только для ОДНОГО предыдущего instance, и каждый новый рестарт затирает старый previous. (2) Events удаляются apiserver-ом через TTL=1h (--event-ttl). За 30 минут оригинальные события могут начать таять. Правильный workflow: при первом обнаружении инцидента — сразу kubectl logs <pod> -p > crash.log + kubectl get events -o yaml -A > events.yaml. Долгосрочное решение — Loki/Elastic + eventrouter, чтобы данные собирались в момент происхождения.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m15-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod в Pending уже 10 минут. kubectl describe pod показывает только Events с reason=Scheduled и Pulled и Created, никакого FailedScheduling, никакого Failed. Контейнеры почему-то не Running. Что наиболее вероятно?",
+      "options": [
+        { "id": "a", "text": "scheduler не работает" },
+        { "id": "b", "text": "Pod уже scheduled на ноду (Scheduled event), image pulled, container created, но не started. Скорее всего, контейнер запустился и сразу завершился с exit code 0 — kubelet тут же видит и снова стартует (рестарты быстрые). Pod статус 'Completed' или быстро meняется на 'Pending' для нового цикла. Нужно kubectl describe pod | grep -A 5 'Last State' и kubectl logs --previous для понимания" },
+        { "id": "c", "text": "Нужна более новая версия kubectl" },
+        { "id": "d", "text": "Это нормальное поведение для Pod с restartPolicy=Always" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Описание звучит как Pod, который проходит lifecycle быстро: Pulled → Created → Started → завершился (или crash). Если завершился с exit code 0 — статус может показывать Completed (для restartPolicy=Never) или быстро рестартовать (Always/OnFailure). Если crash — CrashLoopBackOff. В обоих случаях смотреть Last State в describe: 'Last State: Terminated, Reason: Completed/Error, Exit Code: X'. И обязательно kubectl logs --previous для последних логов. Это типичная картина для Pod без long-running процесса — короткоживущий init или ошибка в команде.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m15-exam-q3",
+      "type": "multiple-choice",
+      "question": "На distroless-image нет shell. Какая команда даст root-shell для inspection с возможностью видеть процессы основного контейнера?",
+      "options": [
+        { "id": "a", "text": "kubectl exec -it my-pod -- sh" },
+        { "id": "b", "text": "kubectl debug -it my-pod --image=nicolaka/netshoot --target=app — ephemeral container с network tools в SHARED PID namespace c контейнером app: ps aux показывает процессы app, можно netstat, dig, tcpdump на сетевой трафик Pod-а" },
+        { "id": "c", "text": "kubectl attach my-pod" },
+        { "id": "d", "text": "kubectl port-forward my-pod 22:22 + ssh" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "На distroless нет /bin/sh, /bin/bash — kubectl exec мгновенно падает с 'no such file or directory'. Решение — ephemeral container через kubectl debug: подсаживает временный контейнер с busybox/alpine/netshoot в running Pod без recreation. --target=<container> shares PID namespace с targetContainer (нужно для ps aux / gdb attach к процессам app). nicolaka/netshoot — стандартный image с tcpdump, dig, curl, mtr, и т.д. Network namespace всегда shared между containers Pod, можно curl на ports app, dig на in-cluster DNS. Mount-ns у каждого свой, но через /proc/<pid>/root доступна FS app для inspection.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-exam-q4",
+      "type": "multiple-choice",
+      "question": "Network policy блокирует доступ к Pod-у. Какой возвратный ICMP/TCP даст это поведение и как отличить от случая 'нет endpoint-а вообще'?",
+      "options": [
+        { "id": "a", "text": "Network policy всегда возвращает 403 Forbidden" },
+        { "id": "b", "text": "Network policy DROP-ает пакет — клиент видит timeout (connection timed out), не RST. Если бы listener отсутствовал на достижимом host — клиент получил бы RST (connection refused) почти мгновенно. Способ диагностики: kubectl debug --image=netshoot --target=<c> + dig service, curl --max-time 3 — таймаут = blocked. connection refused = listener missing" },
+        { "id": "c", "text": "Возвращает HTTP 503 Service Unavailable" },
+        { "id": "d", "text": "Pod видит netpol error в логах" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Network policy реализуется через iptables DROP rules (или Cilium eBPF). DROP — пакет молча выкидывается, ответа нет, клиент ждёт по timeout своего соединения (обычно 30-60s). connection refused — это активный RST от хоста: 'я существую, но никто не слушает', происходит мгновенно. Поэтому: curl --max-time 3 my-service:8080 — если выходит по timeout = blocked (network policy, broken routing, кривой Pod IP). Если выходит с 'connection refused' = блок снят, но app не слушает на этом порту. Диагностика network policy: kubectl describe networkpolicy в namespace; kubectl debug netshoot и проверять с разных Pods.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m15-exam-q5",
+      "type": "true-false",
+      "question": "kubectl port-forward svc/web 8080:80 балансирует трафик между всеми endpoint Pods через kube-proxy так же, как обычный Service.",
+      "correctAnswer": false,
+      "explanation": "kubectl port-forward — debug-tool, не replacement Service. Он выбирает ОДИН Pod из endpoints (обычно первый из EndpointSlice) и форвардит напрямую через apiserver → kubelet → выбранный Pod. kube-proxy, ClusterIP, iptables правила — не используются. Это direct streaming. Если этот Pod упадёт, pf обрывается, новый Pod не выбирается автоматически. Для balanced production access — Ingress / LoadBalancer / NodePort, и они используют kube-proxy для балансировки.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-exam-q6",
+      "type": "multiple-choice",
+      "question": "У RBAC role есть verbs: ['get', 'list', 'watch'] на resources: ['pods']. Может ли носитель этой роли выполнить kubectl exec, kubectl logs, kubectl debug, kubectl port-forward?",
+      "options": [
+        { "id": "a", "text": "Да на всё, get pods даёт read-access на всё" },
+        { "id": "b", "text": "Может ТОЛЬКО kubectl get/list/watch pod. Все остальные — отдельные subresources с отдельными permissions: pods/log (verb=get), pods/exec (verb=create), pods/portforward (verb=create), pods/ephemeralcontainers (verb=patch). RBAC гранулярный по subresources — это позволяет дать read-only роль без exec/port-forward (security: смотреть Pod-ы можно, но не залезать внутрь)" },
+        { "id": "c", "text": "Может logs и port-forward, но не exec и debug" },
+        { "id": "d", "text": "Может только в namespace default" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "RBAC subresources — критический механизм security. pods, pods/log, pods/exec, pods/portforward, pods/attach, pods/ephemeralcontainers — это РАЗНЫЕ resources в одной API group v1. Каждый требует отдельных rules. Для kubectl exec нужно verb=create на pods/exec. Для kubectl logs — verb=get на pods/log. Для kubectl debug — verb=patch на pods/ephemeralcontainers + verb=create на pods/exec (для attach). Это позволяет: дать аудиторам get pods для просмотра конфигурации, но не дать exec — чтобы они не могли прочитать секреты с диска контейнера или модифицировать state. Стандартная Kubernetes role 'view' даёт get pods, но НЕ exec.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-exam-q7",
+      "type": "multiple-choice",
+      "question": "metrics-server установлен и работает. kubectl top pod показывает CPU usage для всех Pods. Pod-у с HPA задан target CPU 70%, но HPA не масштабирует и в status пишет FailedGetResourceMetric / 'missing request for cpu'. Почему?",
+      "options": [
+        { "id": "a", "text": "metrics-server не настроен на этот HPA" },
+        { "id": "b", "text": "В Pod spec НЕТ resources.requests.cpu. HPA Utilization формула: avgCPU / cpuRequest * 100 — без cpuRequest база для процента отсутствует. kubectl top работает (показывает абсолютные millicores), но HPA нет. Fix: добавить resources.requests.cpu в Pod template Deployment-а, либо изменить HPA на target.type=AverageValue с absolute value" },
+        { "id": "c", "text": "Нужна другая версия HPA API" },
+        { "id": "d", "text": "metrics-server не успел собрать данные" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это типичная ошибка: kubectl top работает, потому что показывает абсолютные значения cgroup. HPA Utilization работает по-другому: считает процент от requests. Без requests HPA controller не может рассчитать utilization. В status HPA: type=ScalingActive, status=False, reason=FailedGetResourceMetric, message содержит 'missing request for cpu'. Fix: kubectl set resources deployment/web -c app --requests=cpu=100m. После этого HPA увидит requests и начнёт scaling. Альтернатива — поменять HPA на AverageValue (absolute): metrics: [{type: Resource, resource: {name: cpu, target: {type: AverageValue, averageValue: 500m}}}], тогда HPA сравнивает avg-usage с absolute target, без requests.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m15-exam-q8",
+      "type": "multiple-choice",
+      "question": "kubectl debug node/worker-1 -it --image=alpine. Внутри alpine-Pod, что нужно сделать чтобы получить полный root-доступ к ноде (как если бы SSH в неё)?",
+      "options": [
+        { "id": "a", "text": "Просто запустить alpine-shell" },
+        { "id": "b", "text": "chroot /host — после chroot процесс видит rootfs ноды в качестве /. Все хост-пути (/var/log, /etc, /var/lib/kubelet, и т.д.) доступны как обычные. Можно systemctl status kubelet, journalctl, читать iptables -L, kubeadm config, conntrack. Это потому что kubectl debug node монтирует / ноды в /host волюм Pod-а с hostNetwork/hostPID/host-IPC и privileged=true" },
+        { "id": "c", "text": "ssh root@127.0.0.1" },
+        { "id": "d", "text": "Нужно установить sudo через apk add" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl debug node создаёт Pod на этой ноде с hostNetwork=true (shared network ns с нодой), hostPID=true (shared PID ns — ps -ef показывает kubelet, containerd, systemd процессы ноды), hostIPC=true, privileged=true, runAsUser=0, и volumeMount: name=host, mountPath=/host, hostPath=/. Команда chroot /host меняет root-каталог процесса на rootfs ноды — теперь systemctl, journalctl, /etc/kubernetes/, /var/lib/kubelet/, любые системные tools работают как на самой ноде. Это де-факто SSH через apiserver и kubeconfig. RBAC verb=create на pods даёт это.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-exam-q9",
+      "type": "multiple-choice",
+      "question": "На production-кластере включено централизованное логирование (Fluent Bit DaemonSet + Loki). Через 24 часа после инцидента: где найти и логи container-ов, и события?",
+      "options": [
+        { "id": "a", "text": "kubectl logs --since=24h" },
+        { "id": "b", "text": "Логи — в Loki через LogQL: {namespace='production', pod=~'web-.+'} |~ 'error'. События — НЕ через kubectl get events (TTL=1h, удалены), а через специальный pipeline: eventrouter Deployment отправляет Events в Loki/Elastic в момент их создания; либо kube-state-metrics + Prometheus сохраняет event reasons как counters; либо apiserver audit log хранит все API mutations включая создание Events" },
+        { "id": "c", "text": "kubectl get events с особым флагом --history" },
+        { "id": "d", "text": "В etcd напрямую через etcdctl" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Через 24 часа kubectl logs и kubectl get events бесполезны: rотация container runtime удалила старые log-файлы; events удалены по TTL=1h. Поэтому production needs централизованный pipeline собирающий данные в момент происхождения: Fluent Bit/Fluentd DaemonSet читает /var/log/pods/* и шлёт в Loki/Elastic/CloudWatch — это для logs. Для events — отдельный механизм: eventrouter (heptiolabs/eventrouter или подобный) запускается как Deployment, watches Event objects и forwards в Loki (как log lines) или Prometheus pushgateway. Альтернатива — apiserver audit log (--audit-log-path), который пишет все API requests включая Event creation. На managed K8s (EKS/GKE/AKS) audit log обычно автоматический.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-exam-q10",
+      "type": "multiple-choice",
+      "question": "Какое из утверждений про observability stack в Kubernetes ЛОЖНО?",
+      "options": [
+        { "id": "a", "text": "metrics-server показывает только CURRENT значения CPU/memory без истории; для истории нужен Prometheus" },
+        { "id": "b", "text": "Ephemeral containers не могут быть удалены из Pod spec после добавления — это аудит-trail" },
+        { "id": "c", "text": "kube-state-metrics экспонирует RESOURCE USAGE кластера (CPU, memory, disk, network) — это синоним node-exporter" },
+        { "id": "d", "text": "Events имеют TTL=1h по умолчанию и удаляются apiserver-ом" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Утверждение про kube-state-metrics ЛОЖНО — это противоположное. kube-state-metrics экспонирует STATE объектов Kubernetes (kube_pod_status_phase, kube_deployment_status_replicas_available, kube_pod_container_status_restarts_total), это projection API-state в Prometheus metrics. node-exporter — это РАЗНАЯ компонента (DaemonSet), которая экспонирует USAGE ресурсов НОДЫ: node_cpu_seconds_total, node_memory_*, node_filesystem_*, node_network_*. Они обычно ставятся вместе как часть kube-prometheus-stack, но это разные источники данных. Остальные утверждения верны: a (metrics-server in-memory only-current), b (ephemeral containers persistent in spec), d (TTL=1h default).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "12-probes/04-probe-anti-patterns",
+  "moduleId": "12-probes",
+  "_meta": {
+    "idPrefix": "k8s-m12-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m12-04-q1",
+      "type": "multiple-choice",
+      "question": "Probe endpoint /health делает SELECT 1 в БД. Что произойдёт при деградации БД (slow queries)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Probes работают нормально, БД хорошо обрабатывает SELECT 1."
+        },
+        {
+          "id": "b",
+          "text": "Probes timeout-ятся → false-positive failures → contаiners рестартуются → новые с холодных connection pools → ещё больше нагрузка на БД → cascading failure. Self-DDoS."
+        },
+        {
+          "id": "c",
+          "text": "kubelet автоматически переключается на TCP probe."
+        },
+        {
+          "id": "d",
+          "text": "БД блокирует probe requests."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Heavy probes — анти-паттерн. Probe должен быть in-process, лёгкий, никаких запросов в БД / downstream. Endpoint /healthz в коде просто возвращает 200 (или проверяет in-memory shutdown flag). Зависимости проверяются readiness (с пониманием cascading risk).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-04-q2",
+      "type": "multiple-choice",
+      "question": "Production app: один и тот же /health для liveness и readiness. БД отвалилась на 10 минут. Какой будет behavior?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pods остаются в Endpoints, всё OK."
+        },
+        {
+          "id": "b",
+          "text": "Pods рестартуются и снимаются из Endpoints одновременно. После рестарта БД может быть всё ещё down → новый цикл → restart loop. Цель readiness (дать app подождать) теряется."
+        },
+        {
+          "id": "c",
+          "text": "Pod становится PENDING до восстановления БД."
+        },
+        {
+          "id": "d",
+          "text": "kubelet останавливает все probes на время outage."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Если оба probes смотрят на один endpoint, фаза 'degraded но живой' невозможна. Правильно: split endpoints — /healthz (только процесс) для liveness, /ready (с deps) для readiness. Тогда при БД outage readiness FAIL (трафик уходит), liveness PASS (контейнер живёт, ждёт восстановления).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-04-q3",
+      "type": "true-false",
+      "question": "Liveness probe — это первая линия диагностики, должна детектировать любую проблему с приложением.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Liveness — последняя инстанция, аварийный exit. Pod restart — дорогая операция (cold pools, lost connections, capacity drop). Используется только для случая 'процесс жив, но завис' — deadlock, in-memory state corruption. Большинство проблем должны решаться readiness probe (трафик уходит, app живёт и восстанавливается).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-04-q4",
+      "type": "multiple-choice",
+      "question": "Probe endpoint проверяет: DB + Redis + Kafka + downstream API. Kafka недоступен 5 минут (внешний outage). Что произойдёт со 100 replicas сервиса?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только Pods с активными Kafka соединениями рестартуются."
+        },
+        {
+          "id": "b",
+          "text": "Все 100 Pods одновременно fail health check → если это liveness, все 100 рестартуются → cascading failure: один внешний компонент (Kafka) обрушил весь fleet."
+        },
+        {
+          "id": "c",
+          "text": "Kubernetes автоматически восстановит Kafka."
+        },
+        {
+          "id": "d",
+          "text": "Probes игнорируют ошибки cascading dependencies."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Cascading dependencies в probes — анти-паттерн. Правило: liveness — только in-process check, без external deps. readiness может проверять direct critical deps (БД), но НЕ транзитивные (downstream of downstream). Один Kafka outage не должен класть весь сервис.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-04-q5",
+      "type": "multiple-choice",
+      "question": "Когда правильно НЕ настраивать livenessProbe вообще?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Никогда — livenessProbe обязательный."
+        },
+        {
+          "id": "b",
+          "text": "Когда у приложения нет конкретного сценария 'процесс жив, но завис', который рестарт лечит. Контейнер при crash рестартуется автоматически через restartPolicy — для этого probe не нужен."
+        },
+        {
+          "id": "c",
+          "text": "Только для batch воркеров."
+        },
+        {
+          "id": "d",
+          "text": "Если app написано на Go."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "livenessProbe нужен только для 'висит живым, но не работает' сценариев (deadlock, infinite loop). Если у app таких сценариев нет — отсутствие liveness снижает риск false-positive restart-ов. Pod без liveness и с правильным readiness — нормальная production-конфигурация.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

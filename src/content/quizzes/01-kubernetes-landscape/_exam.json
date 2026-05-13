@@ -1,0 +1,134 @@
+{
+  "moduleId": "01-kubernetes-landscape",
+  "_meta": { "idPrefix": "k8s-m01-exam" },
+  "questions": [
+    {
+      "id": "k8s-m01-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какое из утверждений о происхождении и природе Kubernetes наиболее точно?",
+      "options": [
+        { "id": "a", "text": "Kubernetes — это PaaS-платформа, разработанная CNCF в 2018 году" },
+        { "id": "b", "text": "Kubernetes основан на уроках Google Borg и Omega, опубликован Google в 2014 году, передан CNCF как seed-project в 2015, получил статус graduated в 2018; это оркестратор контейнеров, не PaaS и не container runtime" },
+        { "id": "c", "text": "Kubernetes — форк Docker Swarm, переписанный на Go командой Red Hat для OpenShift" },
+        { "id": "d", "text": "Kubernetes — это набор bash-скриптов вокруг systemd для управления контейнерами на нескольких машинах" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный ответ полностью отражает историю и природу Kubernetes. Происхождение: Google Borg (с начала 2000-х) → Omega (2013, research) → Kubernetes (open-source в июне 2014, на Go). В 2015 году с релизом v1.0 проект был передан в новосозданную Cloud Native Computing Foundation как seed-project. Статус graduated (production-ready, устойчивое сообщество) получен в 2018. Природа: декларативный оркестратор контейнеров. НЕ является: PaaS (не предоставляет middleware вроде БД), serverless, container runtime (runtime — containerd/CRI-O, K8s говорит с ним через CRI gRPC), build-системой, CI/CD, monitoring. CNCF был создан одновременно с релизом v1.0, а не разработал K8s. OpenShift — это Red Hat distribution Kubernetes, а не наоборот.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-exam-q2",
+      "type": "multiple-choice",
+      "question": "Что фундаментально отличает декларативную модель Kubernetes от императивных bash-скриптов или Ansible-плейбуков?",
+      "options": [
+        { "id": "a", "text": "В K8s YAML пишется в declarative-стиле, но выполняется как императивный bash-скрипт под капотом" },
+        { "id": "b", "text": "Kubernetes хранит желаемое состояние в etcd и набор контроллеров через reconcile loop непрерывно приводит реальное состояние к желаемому; в случае сбоя система сама восстанавливается без человеческого вмешательства" },
+        { "id": "c", "text": "Kubernetes требует Python вместо bash для манифестов" },
+        { "id": "d", "text": "Декларативная модель работает только при стабильной сети, тогда как императивные скрипты — при любых условиях" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Декларативная модель Kubernetes основана на трёх китах: (1) состояние хранится в etcd (распределённый key-value store, обычно 3 или 5 реплик с Raft-консенсусом); (2) набор контроллеров (Deployment controller, ReplicaSet controller, scheduler, kubelet и т.д.) подписан на изменения через watch streams kube-apiserver; (3) каждый контроллер крутит reconcile loop, непрерывно сравнивая desired state (etcd) с actual state (живые объекты) и инициируя действия для устранения расхождений. Это даёт self-healing: упал Pod — controller заметит и пересоздаст; упал узел — Pod-ы переедут на другие. Bash-скрипт императивен: 'сделай X, потом Y'. Если узел упал после выполнения X, скрипт не вернётся и не починит; нужен человек. Ansible тоже идемпотентен в каждом запуске, но не запускает себя сам после сбоя — нет reconcile loop.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m01-exam-q3",
+      "type": "multiple-choice",
+      "question": "В каком сценарии Kubernetes наиболее оправдан?",
+      "options": [
+        { "id": "a", "text": "Один монолитный API с локальными файловыми мьютексами, деплоящийся раз в квартал на одну ВМ" },
+        { "id": "b", "text": "Команда из 25 разработчиков (4 sub-команды) с 30+ микросервисами, частые деплои несколько раз в день, гибридная инфраструктура AWS + on-prem" },
+        { "id": "c", "text": "Скрипт обработки ETL, запускающийся раз в сутки на 30 минут на одной машине" },
+        { "id": "d", "text": "Стартап из 3 человек с одним stateless API без выделенного DevOps-инженера" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Сценарий (b) идеально подходит для K8s: множество микросервисов (RollingUpdate, service discovery, namespaces), multi-team development (RBAC + ResourceQuota для изоляции команд), частые деплои (canary, blue-green встроены), hybrid-cloud (K8s — единая абстракция над AWS и on-prem). Эти потребности — то, для чего K8s изначально создавался (Borg в Google решал именно их). (a) — монолит с локальными мьютексами труден в K8s, ВМ адекватна. (c) — единичный batch raз в сутки: cron + ВМ или AWS Batch проще. (d) — стартап без DevOps: операционная нагрузка K8s съест команду, systemd + nginx или Docker Compose решат задачу за день и не потребуют месяцев обучения.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-exam-q4",
+      "type": "multiple-choice",
+      "question": "Сколько весов и в какой структуре имеют домены CKAD?",
+      "options": [
+        { "id": "a", "text": "4 домена: 25% каждый — Pods, Services, Storage, Security" },
+        { "id": "b", "text": "5 доменов: Application Design and Build 20%, Application Deployment 20%, Observability and Maintenance 15%, Environment/Configuration/Security 25%, Services and Networking 20%" },
+        { "id": "c", "text": "3 домена: 33% каждый — Architecture, Workloads, Networking" },
+        { "id": "d", "text": "6 доменов: по 16-17% — Pods, Workloads, Services, Storage, Security, Helm" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CKAD имеет 5 доменов с указанными весами: Application Design and Build (20%) — multi-container patterns, Job/CronJob, Dockerfile/образы; Application Deployment (20%) — Deployment объекты, RollingUpdate, Helm, Kustomize, canary/blue-green паттерны; Application Observability and Maintenance (15%) — probes (liveness/readiness/startup), logging, debugging (describe, logs, debug, port-forward); Application Environment, Configuration and Security (25%) — самый большой домен — ConfigMaps, Secrets, ServiceAccount, SecurityContext, Resource limits/requests, RBAC basics; Services and Networking (20%) — Services (ClusterIP/NodePort/LoadBalancer/Headless), Ingress, NetworkPolicy, DNS. Сумма 100%. Стратегия подготовки: начинайте с домена 4 (самого большого и широкого) и Services/Networking — вместе они дают 45% веса. В реальной выборке задач веса примерные, но в среднем распределение совпадает с curriculum.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-exam-q5",
+      "type": "multiple-choice",
+      "question": "Какое утверждение про окружение и правила CKAD-экзамена ВЕРНО?",
+      "options": [
+        { "id": "a", "text": "Экзамен длится 3 часа, проходной 75%, разрешён Stack Overflow и личные конспекты" },
+        { "id": "b", "text": "Экзамен 2 часа, 15-20 performance-based задач, проходной 66%, $445 с одним free retake, разрешена только kubernetes.io/docs, kubernetes.io/blog, helm.sh/docs и github.com/kubernetes/" },
+        { "id": "c", "text": "Экзамен на бумаге в авторизованных тест-центрах, длится 90 минут" },
+        { "id": "d", "text": "Multiple-choice тест в 60 вопросов, нужно правильно ответить на 80%" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный ответ перечисляет все ключевые параметры экзамена. Performance-based: вам дают реальный кластер с kubectl и 15-20 задач, требующих написать YAML и применить его. Все цифры важно запомнить: 2 часа (120 минут включая чтение инструкций); 66% проходной; $445 на май 2026 со встроенным 1 free retake; 12 месяцев на retake; валидность сертификата 2 года (раньше 3, унифицировано 01.04.2024). Окружение: PSI Bridge + PSI Secure Browser (Chromium) с remote Ubuntu VM, kubectl, vim/nano. Allowed resources только: kubernetes.io/docs/, kubernetes.io/blog/, helm.sh/docs/, github.com/kubernetes/. Все остальное (Stack Overflow, ChatGPT, личные конспекты, gists, Medium, Reddit) запрещено — PSI Secure Browser детектирует попытку открыть запрещённый ресурс и терминирует экзамен. Бонусы: 2 попытки killer.sh simulator (сложнее реального экзамена, must do).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-exam-q6",
+      "type": "multiple-choice",
+      "question": "Сколько минорных релизов Kubernetes выходит в год и как долго поддерживается каждая версия после релиза?",
+      "options": [
+        { "id": "a", "text": "Два релиза в год, каждая версия поддерживается 6 месяцев" },
+        { "id": "b", "text": "Четыре релиза в год, каждая версия — 18 месяцев" },
+        { "id": "c", "text": "Три релиза в год примерно каждые 4 месяца; каждый минорный получает patches около 14 месяцев (с версии v1.19 в августе 2020); активно поддерживаются N, N-1, N-2 одновременно" },
+        { "id": "d", "text": "Один релиз в год по LTS-модели как у Ubuntu" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Kubernetes выпускает три минорных релиза в год (раньше было четыре, перешли к трём с 2021), примерно каждые 4 месяца. Каждая минорная версия получает patches и security fixes около 14 месяцев — этот window расширен с v1.19 (август 2020), раньше было 9 месяцев. В любой момент активно поддерживаются три минорные версии одновременно: N (текущая), N-1, N-2. После N-2 версия получает только critical security patches ещё несколько месяцев, потом полностью EOL. Параллельно идут patch-релизы (v1.X.1, v1.X.2 и т.д.) каждые 2-4 недели — это bug fixes и security без новых features, безопасны для production-апдейтов. Versioning: major.minor.patch как в semver, но major менялся один раз (с 0 на 1 в 2015). Знание release cadence важно для планирования upgrades и понимания, какие фичи доступны на managed K8s (обычно отстают на N-1 / N-2).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-exam-q7",
+      "type": "multiple-choice",
+      "question": "Какой apiVersion используется для перечисленных GA-ресурсов: Pod, Deployment, Service, Job, Ingress, NetworkPolicy?",
+      "options": [
+        { "id": "a", "text": "Все: v1" },
+        { "id": "b", "text": "Pod, Service: v1 (core). Deployment: apps/v1. Job: batch/v1. Ingress, NetworkPolicy: networking.k8s.io/v1" },
+        { "id": "c", "text": "Pod: pod/v1. Deployment: deployment/v1. Service: service/v1. Job: job/v1. Ingress: ingress/v1. NetworkPolicy: netpol/v1" },
+        { "id": "d", "text": "Все: kubernetes.io/v1" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Распределение по API groups в Kubernetes v1.35: Pod, Service, ConfigMap, Secret, Namespace, Node, PersistentVolume, PersistentVolumeClaim, ServiceAccount — все в core API group (без префикса), apiVersion: v1. Deployment, ReplicaSet, StatefulSet, DaemonSet — apps/v1. Job, CronJob — batch/v1. Ingress, NetworkPolicy, IngressClass — networking.k8s.io/v1. Role, RoleBinding, ClusterRole, ClusterRoleBinding — rbac.authorization.k8s.io/v1. StorageClass, VolumeAttachment — storage.k8s.io/v1. HorizontalPodAutoscaler — autoscaling/v2 (текущий). Gateway, HTTPRoute — gateway.networking.k8s.io/v1. На CKAD-экзамене apiVersion вы будете писать десятки раз — запомните точно. Если забыли, kubectl explain ResourceName покажет полную структуру. Удалённые в прошлом группы (extensions/v1beta1, apps/v1beta1) — для современных кластеров уже не работают.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-exam-q8",
+      "type": "multiple-choice",
+      "question": "Что произойдёт при попытке kubectl apply на YAML с deprecated API (например, extensions/v1beta1 Ingress) на современном кластере v1.35?",
+      "options": [
+        { "id": "a", "text": "kubectl автоматически сконвертирует в актуальную версию, объект создастся" },
+        { "id": "b", "text": "kubectl выдаст ошибку: API extensions/v1beta1 был удалён в v1.22, объект НЕ будет создан. Решение: переписать YAML на networking.k8s.io/v1 или использовать kubectl convert для миграции" },
+        { "id": "c", "text": "Объект создастся в режиме backward compatibility без warning" },
+        { "id": "d", "text": "Кластер перейдёт в read-only режим до восстановления" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "После полного удаления API из Kubernetes (в случае Ingress — extensions/v1beta1 удалён в v1.22, август 2021), kubectl apply вернёт error: no matches for kind 'Ingress' in version 'extensions/v1beta1'. Объект не будет создан. Это критическая проблема для legacy-манифестов: команды должны мигрировать перед апдейтом кластера. Помогает: (1) kubectl convert -f old.yaml --output-version networking.k8s.io/v1 -o yaml > new.yaml; (2) ручная переработка YAML; (3) инструменты типа pluto или kubent для сканирования repo на deprecated APIs. Deprecation policy K8s: GA API живёт минимум 12 месяцев после deprecation announcement (на практике дольше), Beta — 9 месяцев или 3 минорных релиза, Alpha — может быть удалён без warning. Когда API в deprecation period, kubectl apply показывает warning, но объект ещё создаётся; после полного удаления — error и отказ. Это объясняет, почему важно следить за release notes K8s и обновлять манифесты перед апдейтом кластера.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m01-exam-q9",
+      "type": "true-false",
+      "question": "kind (Kubernetes in Docker) использует Docker-контейнеры как узлы кластера, что делает его быстрее minikube для CI и локальной разработки, при этом сохраняя CNCF conformance — те же API, что и в production K8s.",
+      "correctAnswer": true,
+      "explanation": "Утверждение полностью верно. kind (Kubernetes in Docker) — distribution K8s, где узлы кластера — это Docker-контейнеры, а не виртуальные машины. Преимущества: быстрый старт (около 30 секунд против ~60-90 секунд у minikube), меньше потребление памяти, поддержка multi-node кластера на одной машине (control plane + несколько workers в отдельных контейнерах). minikube запускает виртуальную машину (через QEMU/VirtualBox/Hyper-V/Docker driver), что медленнее и требует больше ресурсов. При этом kind полностью CNCF-conformant: те же API, тот же kubectl, те же манифесты, что и в production EKS/GKE/AKS. Манифесты, написанные для kind, переносятся на production без правок (если не используют облако-специфичные annotations). Идеален для CI (GitHub Actions, GitLab CI) — легко поднять кластер в pipeline за полминуты, прогнать integration тесты, снести. Курс использует kind для labs именно по этим причинам.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-exam-q10",
+      "type": "true-false",
+      "question": "На CKAD-экзамене вы можете использовать только GA API в манифестах — alpha и beta фичи вне scope экзамена, а на managed K8s они часто и недоступны.",
+      "correctAnswer": true,
+      "explanation": "Утверждение верно по двум причинам. Первое: CKAD curriculum фокусируется на production-практиках, а alpha/beta API — экспериментальны и не рекомендованы для production. Все задачи экзамена решаются GA API: Pod (v1), Deployment (apps/v1), Service (v1), ConfigMap/Secret (v1), Job/CronJob (batch/v1), Ingress (networking.k8s.io/v1), NetworkPolicy (networking.k8s.io/v1), HPA (autoscaling/v2 — GA). Второе: alpha API по умолчанию выключены и требуют --feature-gates на kube-apiserver и kubelet — на managed K8s (EKS, GKE, AKS) провайдеры не включают alpha-фичи для production-кластеров пользователей. Beta API с v1.24 тоже по умолчанию выключены (изменение политики). Знание этой границы помогает на CKAD: вы не получите задачу типа 'используй sidecar контейнер v1alpha' (sidecar стал GA в v1.33, теперь это просто init container с restartPolicy: Always). Если задача упоминает фичу, на экзамене кластер v1.35 имеет её включённой как GA.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

@@ -1,0 +1,370 @@
+---
+title: "CSI, snapshots и volume expansion"
+description: "Container Storage Interface — современный стандарт storage drivers в K8s. Архитектура CSI: external-provisioner, attacher, resizer. VolumeSnapshot для point-in-time копий. Volume cloning. Online expansion. Snapshot не равно backup."
+order: 5
+difficulty: "advanced"
+estimatedTime: 22
+topics: ["CSI", "Container Storage Interface", "VolumeSnapshot", "Volume cloning", "Volume expansion", "Snapshots vs backups"]
+---
+
+# CSI, snapshots и volume expansion
+
+В предыдущих уроках мы видели storage абстрактно: PV, PVC, SC. А кто реально создаёт EBS volume в AWS, делает mount на node, expand-ит размер? Это работа **storage driver**. В современном Kubernetes стандарт для этого — **Container Storage Interface (CSI)**.
+
+CSI — gRPC-based plugin interface. Driver работает как отдельный pod-набор в кластере, K8s общается с ним через стандартизированные RPC: CreateVolume, DeleteVolume, ControllerPublishVolume, NodeStageVolume, и т.д. До CSI storage drivers были "in-tree" — встроены в код kubelet и kube-controller-manager. Это создавало проблемы: для добавления нового storage нужно было патчить ядро K8s. CSI решает это: driver — это отдельный компонент, разрабатывается storage vendor-ом, деплоится в любой K8s кластер.
+
+В этом уроке: архитектура CSI, snapshots, cloning, volume expansion. CKAD scope — концептуальное знание, без deep-dive в driver development (это CKA / CKS territory).
+
+---
+
+## Архитектура CSI
+
+CSI driver — это набор компонентов, обычно деплоится как два workloads:
+
+- **Controller plugin** (Deployment или StatefulSet) — единственный на кластер. Обрабатывает provisioning, attach, snapshot. Содержит CSI driver + набор Kubernetes-side sidecars.
+- **Node plugin** (DaemonSet) — по экземпляру на каждой node. Делает mount/unmount volumes на свою node. Содержит CSI driver + node-registrar sidecar.
+
+```yaml
+# Структура controller pod (псевдо)
+spec:
+  containers:
+    - name: csi-provisioner          # K8s sidecar
+      image: registry.k8s.io/sig-storage/csi-provisioner:v5.0.0
+    - name: csi-attacher             # K8s sidecar
+      image: registry.k8s.io/sig-storage/csi-attacher:v4.6.0
+    - name: csi-resizer              # K8s sidecar (опционально)
+      image: registry.k8s.io/sig-storage/csi-resizer:v1.10.0
+    - name: csi-snapshotter          # K8s sidecar (опционально)
+      image: registry.k8s.io/sig-storage/csi-snapshotter:v8.0.0
+    - name: ebs-csi-controller       # сам driver (AWS-specific)
+      image: amazon/aws-ebs-csi-driver:v1.30.0
+```
+
+Каждый sidecar — это **отдельный процесс**, который watch K8s API и вызывает соответствующие RPC у driver-а:
+
+- `external-provisioner` — watch PVC, на PVC create вызывает `CreateVolume`, на PVC delete — `DeleteVolume`
+- `external-attacher` — watch `VolumeAttachment` объекты, вызывает `ControllerPublishVolume` (attach to node) и `ControllerUnpublishVolume` (detach)
+- `external-resizer` — watch PVC size changes, вызывает `ControllerExpandVolume`
+- `external-snapshotter` — watch VolumeSnapshot, вызывает `CreateSnapshot` / `DeleteSnapshot`
+
+Driver — это сам бинарник от vendor-а, реализующий CSI gRPC spec.
+
+<DiagramContainer title="CSI: разделение Kubernetes и vendor кода" color="cyan">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="K8s API server" tooltip="Источник правды. Все объекты PVC, PV, VolumeAttachment, VolumeSnapshot живут здесь. Sidecars подписаны на их watch.">
+        watch events
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="K8s-side sidecars (общие для всех drivers)" />
+    <FlowRow>
+      <DataBox label="external-provisioner" tooltip="Sidecar от sig-storage. Watch PVC events. На create вызывает gRPC CreateVolume у driver. На delete — DeleteVolume. Универсальный, не зависит от backend.">
+        provision
+      </DataBox>
+      <DataBox label="external-attacher" tooltip="Watch VolumeAttachment объекты (создаются kube-controller-manager при появлении Pod-а с PVC). Вызывает ControllerPublishVolume у driver — реально attach storage к node.">
+        attach
+      </DataBox>
+      <DataBox label="external-resizer" tooltip="Watch изменения PVC.spec.resources. Вызывает ControllerExpandVolume у driver. Online expansion работает без рестарта Pod-а.">
+        resize
+      </DataBox>
+      <DataBox label="external-snapshotter" tooltip="Watch VolumeSnapshot объекты. Вызывает CreateSnapshot/DeleteSnapshot у driver. Создаёт VolumeSnapshotContent с pointer на backend snapshot.">
+        snapshot
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="gRPC к driver" />
+    <FlowRow>
+      <DataBox label="CSI Driver (vendor)" tooltip="Бинарник от vendor-а: AWS EBS CSI, Ceph CSI, Longhorn, и т.д. Реализует CSI gRPC spec. Внутри — логика общения с storage backend через AWS API / Ceph RBD / NFS / любой проприетарный protocol.">
+        backend specific code
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="API storage backend-а" />
+    <FlowRow>
+      <DataBox label="Storage backend" tooltip="Сам storage: AWS EBS API, GCP PD API, Ceph cluster, NFS server, или local disks. Driver — это адаптер K8s → backend.">
+        AWS / GCP / Ceph / NFS / ...
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+Эта архитектура — почему K8s storage экосистема такая разнообразная: vendor пишет driver один раз, и он работает в любом кластере. Список CSI drivers — десятки активных проектов.
+
+---
+
+## Популярные CSI drivers
+
+| Backend | Driver | Особенности |
+|---|---|---|
+| AWS EBS | `ebs.csi.aws.com` | Block, RWO, zonal. gp3/io2/sc1, online expansion, snapshots, encryption |
+| AWS EFS | `efs.csi.aws.com` | NFS, RWX, регион-wide. Access points, dynamic provisioning |
+| GCP Persistent Disk | `pd.csi.storage.gke.io` | Block, RWO, zonal или regional. SSD/balanced/standard |
+| GCP Filestore | `filestore.csi.storage.gke.io` | NFS, RWX |
+| Azure Disk | `disk.csi.azure.com` | Block, RWO, zonal |
+| Azure Files | `file.csi.azure.com` | SMB / NFS, RWX |
+| Ceph RBD | `rbd.csi.ceph.com` | Block, RWO/ROX, on-prem |
+| Ceph FS | `cephfs.csi.ceph.com` | Distributed FS, RWX |
+| Longhorn | `driver.longhorn.io` | Distributed block, Rancher project, snapshots+backups |
+| OpenEBS Mayastor | `io.openebs.csi-mayastor` | NVMe-oF, high-performance |
+| NFS | `nfs.csi.k8s.io` | Generic NFS, RWX |
+| Local | `kubernetes.io/no-provisioner` | Не CSI, статический PV, на конкретной node |
+
+In-tree drivers (`kubernetes.io/aws-ebs`, `kubernetes.io/gce-pd`) deprecated и удаляются. CSI Migration переписывает их calls в CSI calls под капотом, чтобы существующие PV/SC продолжали работать.
+
+---
+
+## VolumeSnapshot: point-in-time копии
+
+Снапшот — это **снимок состояния PV** в конкретный момент. Storage backend поддерживает COW (copy-on-write): после snapshot первоначальное содержимое сохранено, а новые записи в исходный volume не затрагивают snapshot.
+
+Снапшоты API стабилизировался: `snapshot.storage.k8s.io/v1` GA с v1.20. Три объекта:
+
+### VolumeSnapshotClass
+
+Аналог StorageClass для снапшотов:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: ebs-snapshot-class
+driver: ebs.csi.aws.com
+deletionPolicy: Delete
+parameters:
+  tagSpecification_1: "Environment=production"
+```
+
+### VolumeSnapshot
+
+User-level запрос на снапшот PVC:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: app-data-snap-2025-05-13
+spec:
+  volumeSnapshotClassName: ebs-snapshot-class
+  source:
+    persistentVolumeClaimName: app-data
+```
+
+K8s через external-snapshotter вызывает у driver `CreateSnapshot(volume-handle)`. AWS API создаёт EBS snapshot, возвращает snapshot ID.
+
+### VolumeSnapshotContent
+
+Cluster-level объект, автоматически создаётся: ссылается на backend snapshot ID. Аналогия с PV/PVC — VolumeSnapshot это claim, VolumeSnapshotContent это actual snapshot.
+
+```bash
+kubectl get volumesnapshot
+# NAME                          READYTOUSE   SOURCEPVC   SNAPSHOTCLASS         AGE
+# app-data-snap-2025-05-13      true         app-data    ebs-snapshot-class    10s
+
+kubectl get volumesnapshotcontent
+# NAME                                       READYTOUSE   DRIVER             AGE
+# snapcontent-abc12345-def6-...              true         ebs.csi.aws.com    10s
+```
+
+### Restore: snapshot → new PVC
+
+Снапшот сам по себе бесполезен — нужно создать новый PVC из него:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: app-data-restored
+spec:
+  storageClassName: fast-ssd
+  dataSource:
+    name: app-data-snap-2025-05-13
+    kind: VolumeSnapshot
+    apiGroup: snapshot.storage.k8s.io
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 50Gi
+```
+
+`dataSource` указывает на snapshot. Provisioner создаёт новый PV, инициализированный из snapshot — содержимое идентично исходному PVC на момент создания snapshot. Это используется для:
+
+- Восстановления после сбоя приложения
+- Создания test/staging environment из production data
+- Клонирования environment для отладки
+
+<DiagramContainer title="Snapshot и restore flow" color="emerald">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="PVC: app-data (running)" tooltip="Исходный PVC, используемый Pod-ом. Например, PostgreSQL data.">
+        50Gi RWO
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="kubectl apply VolumeSnapshot" />
+    <FlowRow>
+      <DataBox label="VolumeSnapshot создан" tooltip="API объект. external-snapshotter ловит, вызывает CreateSnapshot у driver. EBS API создаёт snap-xyz789. VolumeSnapshotContent создаётся с ссылкой на snap-xyz789.">
+        backend: snap-xyz789
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="kubectl apply PVC с dataSource" />
+    <FlowRow>
+      <DataBox label="Новый PVC: restored" tooltip="dataSource: VolumeSnapshot указывает на snap. external-provisioner вызывает CreateVolume с source=snap-xyz789. EBS создаёт новый volume vol-abc456, инициализированный из snapshot.">
+        50Gi RWO, copy of source
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="Pod использует restored PVC" />
+    <FlowRow>
+      <DataBox label="Pod видит данные на момент snapshot" tooltip="Содержимое идентично source на момент CreateSnapshot. С момента snapshot изменения в source PVC не затрагивают restored PVC (это два независимых backend volumes).">
+        independent copy
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## Snapshot не равно backup
+
+Тонкость, которая ловит много людей:
+
+<Callout type="danger">
+**Snapshot — не backup**. Снапшот существует в том же storage backend, что и исходный volume. Если backend упал (диск умер, регион потерян, AWS account удалён) — снапшоты потеряны вместе с исходными данными. Snapshot защищает от: случайного удаления, поломки данных приложением, нужды откатиться к моменту времени. Backup защищает от: catastrophic failure backend-а, потери региона, ransomware на storage. Backup — это снапшот + копирование в external storage (S3 в другом регионе, on-prem tape, off-site storage, через инструмент типа Velero).
+</Callout>
+
+Типичная стратегия в production:
+
+1. **Snapshots** — частые, дешёвые, быстрые (3 раза в день, retention 7 дней)
+2. **Backups** — реже, дороже, для recovery (1 раз в день, retention 30+ дней, off-site)
+
+Tool типа [Velero](https://velero.io) делает: создаёт VolumeSnapshot, копирует данные snapshot в S3 (Azure Blob, GCS), при restore — копирует обратно и создаёт PV. Так получается настоящий backup.
+
+---
+
+## Volume cloning
+
+С v1.16 — клонирование PVC без посредника-snapshot:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: app-data-clone
+spec:
+  storageClassName: fast-ssd
+  dataSource:
+    name: app-data
+    kind: PersistentVolumeClaim
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 50Gi
+```
+
+Driver под капотом делает clone (или snapshot+restore, в зависимости от backend). Result — новый PVC с копией данных source.
+
+Limitations:
+- Source и clone должны быть в **одном namespace** и одном StorageClass
+- Не все CSI drivers поддерживают (driver капабилити `CLONE_VOLUME`)
+- Size clone должен быть **≥** size source
+
+Use case: создать копию production DB для тестов без остановки production.
+
+---
+
+## Volume expansion
+
+Уже видели в предыдущем уроке: `allowVolumeExpansion: true` в SC + patch PVC. Технически:
+
+1. PVC `spec.resources.requests.storage` меняется через kubectl patch / edit
+2. `external-resizer` ловит event, вызывает `ControllerExpandVolume` у driver
+3. Driver делает expand на backend (AWS ModifyVolume)
+4. На node `NodeExpandVolume` запускает filesystem resize:
+   - ext4: `resize2fs /dev/xxx`
+   - xfs: `xfs_growfs /mountpoint`
+5. PVC.status.capacity обновляется
+
+**Online expansion** (без рестарта Pod-а) поддерживают:
+- ext4, xfs (resize online)
+- Современные CSI drivers (EBS, GCP PD, Azure Disk)
+
+**Offline expansion** (требует рестарт Pod-а) — для старых FS или drivers без online capability.
+
+Ограничения:
+- Можно только **увеличивать**, не уменьшать (shrink на ext4/xfs опасен и не поддерживается)
+- Некоторые backends имеют limits (например, EBS gp3 max 16 TiB)
+- Cooling period: EBS не позволяет повторный modify volume в течение 6 часов
+
+---
+
+## CSIDriver и CSINode
+
+Два cluster-level объекта, связанных с CSI:
+
+```bash
+kubectl get csidriver
+# NAME                ATTACHREQUIRED   PODINFOONMOUNT   STORAGECAPACITY   FSGROUPPOLICY        AGE
+# ebs.csi.aws.com     true             false            false             File                 10d
+# efs.csi.aws.com     false            false            false             File                 10d
+
+kubectl get csinode
+# NAME            DRIVERS   AGE
+# ip-10-0-1-15    2         10d
+# ip-10-0-2-22    2         10d
+```
+
+- **CSIDriver** — параметры driver-а в кластере: нужен ли attach (для NFS-like не нужен), какой fsGroupPolicy, support ли storage capacity reporting.
+- **CSINode** — какие drivers зарегистрированы на конкретной node, какие topology keys (zone, region).
+
+CKAD не требует deep знаний этих объектов, но полезно знать что они есть для troubleshooting.
+
+---
+
+## Troubleshooting CSI
+
+Когда что-то идёт не так с volume, типичные шаги:
+
+```bash
+# Состояние PVC
+kubectl describe pvc app-data
+
+# Events PV
+kubectl describe pv <pv-name>
+
+# Логи provisioner sidecar
+kubectl logs -n kube-system deploy/ebs-csi-controller -c csi-provisioner
+kubectl logs -n kube-system deploy/ebs-csi-controller -c csi-attacher
+
+# Логи node plugin на конкретной node
+kubectl logs -n kube-system daemonset/ebs-csi-node -c ebs-plugin
+
+# VolumeAttachment объекты
+kubectl get volumeattachment
+
+# CSI drivers зарегистрированные в кластере
+kubectl get csidriver
+```
+
+Типичные проблемы:
+
+- **PVC stuck Pending**: SC не существует, provisioner упал, нет capacity в backend, mismatch access mode
+- **Pod stuck ContainerCreating с FailedAttachVolume**: Multi-Attach (RWO волюм уже attached), zone mismatch, IAM permission issue
+- **Mount failed**: filesystem corrupted, fsType mismatch, wrong fsGroup
+- **Expansion stuck**: SC не имеет allowVolumeExpansion, backend в cooling period, FS не поддерживает resize
+
+---
+
+## CKAD scope: что нужно знать
+
+CKAD focused на пользовательском уровне:
+
+- Понимать что такое CSI и его роль (driver = vendor code)
+- Уметь читать `kubectl get csidriver` чтобы видеть, что доступно
+- Знать концепции VolumeSnapshot, VolumeSnapshotClass — уметь создавать snapshots и restore
+- Знать что snapshot ≠ backup
+- Уметь expand PVC через patch (если SC позволяет)
+
+Управление CSI drivers (установка, конфигурация sidecars, debug RPC) — это CKA / CKS / Platform Engineer territory. На CKAD-задачах driver обычно уже работает.
+
+---
+
+<KnowledgeCheck
+  question="Команда настроила автоматические VolumeSnapshot для production баз данных через CronJob, который каждые 6 часов создаёт VolumeSnapshot объекты. Retention 7 дней. Через год региональный outage AWS привёл к недоступности всех EBS volumes и снапшотов в этом регионе. Команда не смогла восстановить данные. Что было сделано неправильно и какая должна быть правильная стратегия?"
+  answer="Ключевая ошибка — путаница snapshot и backup. VolumeSnapshot в Kubernetes — это interface к snapshot функционалу storage backend (EBS snapshots в данном случае). Эти snapshots живут в том же storage backend, что и исходные volumes — для AWS EBS это означает тот же регион (и тот же AWS account). Если регион упал, потерян, или account скомпрометирован — snapshots исчезают вместе с volumes. Snapshot защищает от: (1) accidental data deletion в самом приложении (rollback на 6 часов назад), (2) data corruption из-за бага в приложении, (3) необходимости создать testing environment из текущих данных. Snapshot НЕ защищает от: catastrophic failure storage backend, потери региона, ransomware на cloud account, accidental deletion AWS account. Правильная стратегия — два уровня: (1) Snapshots для quick recovery — частые (6h), retention короткая (7d), бесплатно через AWS API. (2) Backups для disaster recovery — daily, retention 30-90 дней, копируются OFF-SITE: в S3 другого региона, или GCS, или on-prem. Tools: Velero (создаёт VolumeSnapshot + копирует данные в S3 в другом регионе), Kasten K10, Stash. Cross-region replication для AWS — встроенная фича EBS, но требует явной настройки. Эти backups дают true RPO/RTO гарантии при регионе или account loss. Минимально: помимо snapshots делать ещё application-level дампы (pg_dump для PostgreSQL) и складывать в S3 другого региона."
+/>

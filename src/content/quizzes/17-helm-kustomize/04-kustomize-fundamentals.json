@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "17-helm-kustomize/04-kustomize-fundamentals",
+  "moduleId": "17-helm-kustomize",
+  "_meta": {
+    "idPrefix": "k8s-m17-04",
+    "description": "Use IDs: k8s-m17-04-q1, k8s-m17-04-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m17-04-q1",
+      "type": "multiple-choice",
+      "question": "В чём принципиальное архитектурное отличие подхода Kustomize от Helm?",
+      "options": [
+        { "id": "a", "text": "Kustomize использует Python templates вместо Go" },
+        { "id": "b", "text": "Kustomize — patch-based: исходные файлы всегда валидный YAML, изменения декларативные через kustomization.yaml с overlays на base. Никакого templating engine, никаких {{ }}-плейсхолдеров. Helm — templating-based: YAML с placeholders, рендеринг через Go templates. До рендера Helm файлы не валидный YAML" },
+        { "id": "c", "text": "Kustomize только для StatefulSet, Helm для всего остального" },
+        { "id": "d", "text": "Kustomize не имеет concept of values, только raw YAML" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Фундаментально разные подходы. Helm: templating tool — YAML с placeholders, Go templates рендерят values. Файлы до рендера не валидный YAML. Conditional logic мощная. Kustomize: patch-based — base manifests (валидный YAML) + overlays с патчами + kustomization.yaml декларирует transformations. Никакого templating, всегда работаем с valid YAML. Lower learning curve, но менее powerful для complex conditionals. Встроен в kubectl (apply -k). Стандартная архитектура: base/ — generic version, overlays/<env>/ — env-specific changes. У Kustomize есть concept of values через configMapGenerator/literals, но это не templating.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-04-q2",
+      "type": "multiple-choice",
+      "question": "configMapGenerator в kustomization.yaml создал ConfigMap. После изменения literals — что произойдёт при kubectl apply -k?",
+      "options": [
+        { "id": "a", "text": "ConfigMap обновится по имени, Deployment продолжит использовать старый snapshot" },
+        { "id": "b", "text": "Будет создан НОВЫЙ ConfigMap с другим именем (app-config-<новый_hash>). Kustomize автоматически обновит все references на этот ConfigMap (в Deployment env/volumes/envFrom) на новое имя. K8s видит изменение в pod template (другой ConfigMap name в reference) — делает rolling update. Старый ConfigMap остаётся как orphan (cleanup через kubectl prune или manual delete по labels)" },
+        { "id": "c", "text": "kubectl выдаст error: нельзя менять ConfigMap data" },
+        { "id": "d", "text": "ConfigMap создан только при первом apply, после — ignore" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Killer feature Kustomize — hash suffix. configMapGenerator создаёт ConfigMap с именем <name>-<SHA256 от content>. При изменении literals/files — hash меняется — это уже другой ресурс (immutable). Kustomize автоматически обновляет все references в других resources (Deployment, StatefulSet, Pod env/volumes) с старого имени на новое. Поскольку pod template ссылается на другой ConfigMap name — pod template hash changes — Deployment делает rolling update автоматически. Это elegantly решает проблему 'обновили ConfigMap, но Pods не перезагрузились'. В Helm для этого нужен manual checksum/config annotation. Старый ConfigMap (с старым hash) остаётся orphan — кому-то надо его удалить (kubectl prune или labels-based cleanup).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-04-q3",
+      "type": "true-false",
+      "question": "В kustomization.yaml в overlays можно использовать resources: - github.com/example/repo//manifests?ref=v1.0.0 для ссылки на remote base из git repo.",
+      "correctAnswer": true,
+      "explanation": "Kustomize поддерживает remote references — URL может указывать на git repo, S3 bucket с правильным format, HTTPS на kustomization-директорию. Синтаксис github.com/example/repo//manifests?ref=v1.0.0 — это: github.com/example/repo — repo, // — разделитель (двойной slash перед path), manifests — path в repo, ?ref=v1.0.0 — git ref (tag, branch или commit). Use case: shared bases между командами. Команда platform поддерживает 'standard' chart, командные overlays ссылаются. Риски: external dependency (если repo недоступен — apply ломается), supply chain (если ?ref=main — изменения могут проникнуть незаметно — нужно пиннить на commit hash или signed tag), network на apply machine.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-04-q4",
+      "type": "multiple-choice",
+      "question": "Strategic merge patch и JSON patch в Kustomize. Чем отличаются?",
+      "options": [
+        { "id": "a", "text": "Это синонимы" },
+        { "id": "b", "text": "Strategic merge patch — native K8s формат: указываешь только изменяемые поля, structure повторяет original resource. Для lists с merge-key (containers — by name) — merge, не replace. JSON patch (RFC 6902) — точечные операции op/path/value (add/remove/replace/move). Более precise, можно target конкретный array index или удалить специфический ключ. Strategic merge удобнее для добавления полей, JSON patch — для precise modifications в массивах" },
+        { "id": "c", "text": "Strategic merge только для Deployment, JSON — для всего остального" },
+        { "id": "d", "text": "JSON patch deprecated, использовать только strategic merge" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Два формата patches с разными use cases. Strategic merge patch — semantic-aware (понимает K8s API): для lists с merge key (containers by name, volumes by name, env by name) делает intelligent merge — указал только {name: app, image: new} — только image поменяется, остальные fields container не trogаются. Удобно для добавления/изменения полей. JSON patch (RFC 6902) — generic JSON operations: op (add/remove/replace/move/copy/test), path (JSON pointer), value. Можно делать precise modifications: replace /spec/template/spec/containers/0/resources/limits/cpu. Полезно для array manipulations (insert at index), удаления конкретных fields. На patches API: strategic merge — patch (default), JSON patch — patch с target и path к JSON-файлу.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-04-q5",
+      "type": "multiple-choice",
+      "question": "kustomization.yaml имеет commonLabels: { app: web }. Почему важно, что это применяется и к selectors, не только к labels?",
+      "options": [
+        { "id": "a", "text": "Не важно, K8s сам разберётся" },
+        { "id": "b", "text": "Если бы commonLabels применился только к metadata.labels и spec.template.metadata.labels, но не к spec.selector.matchLabels — Service/Deployment не смог бы найти свои Pods. Deployment selector immutable после создания, Service селектит Pods по labels. Kustomize намеренно применяет commonLabels ко ВСЕМ местам, где K8s использует labels для matching: metadata.labels, template.metadata.labels, selector.matchLabels, Service.spec.selector. Это feature, обеспечивающая консистентность" },
+        { "id": "c", "text": "Selectors не имеют labels" },
+        { "id": "d", "text": "Selectors применяются автоматически apiserver-ом" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это критичный design choice. Labels в K8s используются в двух местах: (1) Identification: metadata.labels на resources (для kubectl filter, GitOps tracking, etc.). (2) Matching: spec.selector в Service/Deployment/HPA/etc для нахождения target Pods. commonLabels в Kustomize применяется ко всем этим местам одновременно. Если бы применялся только к labels, не к selectors — Deployment пересоздавался бы с старым selector (immutable post-creation), но новыми labels на pod template — Pods создавались бы, но Deployment не считал бы их своими (selector не matches). Service переставал бы видеть Pods. Поэтому Kustomize обновляет всё консистентно. Limitation: Deployment selector immutable, поэтому commonLabels на ПЕРВОМ apply создаёт labels везде. Изменение commonLabels позже потребует delete-recreate Deployment.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

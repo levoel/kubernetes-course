@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "11-multi-container-patterns/03-sidecar-pattern",
+  "moduleId": "11-multi-container-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m11-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m11-03-q1",
+      "type": "multiple-choice",
+      "question": "Job с классическим sidecar (fluent-bit в spec.containers). Main 'etl' завершился exit 0. Что происходит с Pod и Job?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod в Completed, Job в Completed — kubelet сам разрулил."
+        },
+        {
+          "id": "b",
+          "text": "Pod в Running вечно, Job в Running вечно — fluent-bit long-running, Pod не может перейти Completed пока в spec.containers есть Running контейнер. Это Job problem."
+        },
+        {
+          "id": "c",
+          "text": "Pod в Failed, Job в Failed."
+        },
+        {
+          "id": "d",
+          "text": "Kubelet автоматически убивает sidecar когда main завершается."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Классический sidecar в spec.containers — kubelet не знает о его 'дополнительной' роли. fluent-bit не завершается сам. Pod не может перейти Completed, Job висит вечно. Это центральная Job problem. Решение — native sidecar GA: вынести fluent-bit в spec.initContainers с restartPolicy: Always. Тогда kubelet после exit main завершит sidecar.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-03-q2",
+      "type": "multiple-choice",
+      "question": "Какие гарантии даёт native sidecar (GA v1.33) при старте Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Никаких — стартует параллельно с main."
+        },
+        {
+          "id": "b",
+          "text": "Sidecar стартует первым (как init), kubelet ждёт его Ready через startupProbe, и только потом стартует main containers."
+        },
+        {
+          "id": "c",
+          "text": "Main стартует первым, sidecar после."
+        },
+        {
+          "id": "d",
+          "text": "Все контейнеры стартуют через init container."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Sidecar GA в initContainers с restartPolicy: Always стартует первым. Если задан startupProbe — kubelet ждёт его прохождения. После этого стартуют main. Это решает race condition (классическая проблема Envoy: main стартовал быстрее envoy и refused connection к localhost:15001).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-03-q3",
+      "type": "multiple-choice",
+      "question": "Как effective resource requests Pod считаются для native sidecar (initContainer + restartPolicy: Always)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Как у обычного init: max() по init containers."
+        },
+        {
+          "id": "b",
+          "text": "Игнорируются — sidecar не считается."
+        },
+        {
+          "id": "c",
+          "text": "Sum() с main containers — sidecar работает параллельно с main весь lifecycle Pod."
+        },
+        {
+          "id": "d",
+          "text": "Считается отдельным Pod."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Native sidecar отличается от обычного init: он long-running параллельно с main. Его requests суммируются с main containers, не считаются через max(). Effective = max(max(regular_init), sum(sidecars) + sum(main_containers)). Логично: реальное потребление ресурсов идёт всё время жизни Pod.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-03-q4",
+      "type": "true-false",
+      "question": "Native sidecar (GA v1.33) синтаксически объявляется в spec.containers с полем sidecar: true.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Native sidecar объявляется в spec.initContainers (не в containers) с полем restartPolicy: Always на самом контейнере. Поля 'sidecar' в Kubernetes API нет — sidecar определяется через комбинацию initContainers + restartPolicy: Always. Это и есть способ, как kubelet отличает sidecar от обычного init.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-03-q5",
+      "type": "multiple-choice",
+      "question": "В каких случаях native sidecar GA даёт явное преимущество над классическим sidecar?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только в Pod с одним контейнером."
+        },
+        {
+          "id": "b",
+          "text": "Job/CronJob (Job problem), Pod с зависимостью main→sidecar по старту (race), graceful shutdown с ordering, restart sidecar при падении."
+        },
+        {
+          "id": "c",
+          "text": "Только при использовании Helm."
+        },
+        {
+          "id": "d",
+          "text": "Только для StatefulSet."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Главные сценарии: (1) Job — main exits, sidecar gracefully stopped, Pod Completed; (2) race — kubelet ждёт sidecar Ready, потом main; (3) shutdown — main first, sidecar last (важно для логов и mesh); (4) restart — sidecar восстанавливается по rp Always без перезапуска main.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

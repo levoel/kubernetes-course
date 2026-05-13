@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "20-ckad-exam/05-killer-sh-strategy",
+  "moduleId": "20-ckad-exam",
+  "_meta": {
+    "idPrefix": "k8s-m20-05",
+    "description": "killer.sh strategy and final preparation. IDs: k8s-m20-05-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m20-05-q1",
+      "type": "multiple-choice",
+      "question": "Какова длительность одной попытки killer.sh?",
+      "options": [
+        { "id": "a", "text": "2 часа — точно как реальный экзамен" },
+        { "id": "b", "text": "36-часовая сессия — можно возвращаться сколько угодно раз" },
+        { "id": "c", "text": "24 часа" },
+        { "id": "d", "text": "Неограниченно" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Одна попытка killer.sh — 36-часовая сессия с момента старта. В течение этих 36 часов можно возвращаться неограниченное количество раз. Рекомендуется: первый прогон под таймер 2 часа (симуляция exam), потом неспешный review всех solutions. 2 попытки = 2 отдельные сессии с независимым набором задач. Они доступны после регистрации на реальный экзамен через linuxfoundation.org.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-05-q2",
+      "type": "true-false",
+      "question": "killer.sh намеренно сложнее реального экзамена CKAD.",
+      "correctAnswer": true,
+      "explanation": "Да, killer.sh намеренно сложнее. Официальная позиция создателей: 'if you score 50+ on killer.sh, you will pass real CKAD with comfortable margin'. Это значит реальный экзамен легче. Психологически: первая попытка killer.sh может быть шоком (30-40 баллов) — это нормально. Цель симулятора — учить, не пройти. После прогона + review solutions знание подтягивается. Многие говорят 'на реальном экзамене всё показалось слишком легко'.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-05-q3",
+      "type": "multiple-choice",
+      "question": "Когда оптимально использовать первую и вторую попытку killer.sh?",
+      "options": [
+        { "id": "a", "text": "Обе за день до экзамена для максимизации памяти" },
+        { "id": "b", "text": "Первую за месяц, вторую сразу после первой" },
+        { "id": "c", "text": "Первую за 1-2 недели до экзамена, вторую за 2-3 дня — даёт время на review слабых мест между попытками" },
+        { "id": "d", "text": "Не имеет значения — задачи всё равно разные" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Стандартная стратегия: первая попытка за 1-2 недели до экзамена — обнаруживаете слабые места и стрессовое окружение. Между попытками неделя на review solutions, killercoda сценарии, повторение слабых тем. Вторая попытка за 2-3 дня до экзамена — финальная репетиция с фокусом на скорость. Если на второй score > 60 — готовы. Если < 50 — рассмотрите перенос экзамена.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-05-q4",
+      "type": "multiple-choice",
+      "question": "Помимо killer.sh, какой бесплатный browser-based ресурс для практики CKAD?",
+      "options": [
+        { "id": "a", "text": "play-with-k8s.io" },
+        { "id": "b", "text": "killercoda.com (бывший katacoda) — CKAD-tagged scenarios с реальными кластерами" },
+        { "id": "c", "text": "katakube.io" },
+        { "id": "d", "text": "kube-academy.com (платный)" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "killercoda.com (ex-katacoda) — бесплатный browser-based playground от той же команды что и killer.sh. CKAD-tagged scenarios предоставляют реальные кластеры в браузере без регистрации. Также есть Killer Shell CKAD playground для свободной практики команд. URL: killercoda.com/killer-shell-ckad. Альтернатива: github.com/dgkanatsios/CKAD-exercises — community-maintained репо с задачами по доменам и collapsible решениями.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-05-q5",
+      "type": "multiple-choice",
+      "question": "На второй попытке killer.sh вы набрали 65 баллов. Какой prognoz для реального CKAD?",
+      "options": [
+        { "id": "a", "text": "Провал — нужно ещё минимум 2 недели практики" },
+        { "id": "b", "text": "Готовы. killer.sh сложнее реального экзамена; 65 на killer.sh = comfortable margin на CKAD (проходной 66)" },
+        { "id": "c", "text": "Граница — 50/50" },
+        { "id": "d", "text": "Невозможно предсказать" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "65 на killer.sh — отличный результат, готовы к экзамену. killer.sh сложнее реального CKAD (официальная позиция создателей), и 50+ на killer.sh уже означает comfortable margin. С 65 ожидаемый результат на реальном экзамене 75-85 баллов — далеко за проходным 66. Финальные tips: tech checklist (PSI, webcam, ID), 60-секундный bootstrap (aliases, vimrc), глубокое дыхание перед стартом.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

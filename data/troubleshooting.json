@@ -1,0 +1,732 @@
+{
+  "issues": [
+    {
+      "id": "imagepullbackoff",
+      "title": "ImagePullBackOff / ErrImagePull",
+      "category": "pod-lifecycle",
+      "symptoms": "Pod в статусе Pending или Running, но container в Waiting с reason ImagePullBackOff или ErrImagePull. kubectl describe pod показывает Events типа 'Failed to pull image ...: not found' / 'pull access denied' / 'manifest unknown'. Pod не стартует, restartCount растёт.",
+      "causes": [
+        "Опечатка в image name (registry/repo:tag) — типичные nginx:latests, niginx, registry typo",
+        "Image не существует в registry — забыли push после build, или tag другой",
+        "Private registry — нет imagePullSecret или token истёк / неверный",
+        "Rate limit Docker Hub anonymous (100 pulls/6h), нужен авторизованный pull",
+        "Network blocked: NetworkPolicy egress блокирует registry, корпоративный proxy, firewall",
+        "Платформа image не совпадает с node (arm64 image на amd64 node — exec format error)",
+        "imagePullPolicy: Always + private registry без working secret"
+      ],
+      "diagnosis": "kubectl describe pod <name>  # Events секция\nkubectl get pod <name> -o jsonpath='{.spec.containers[*].image}'\nkubectl get pod <name> -o jsonpath='{.status.containerStatuses[*].state}' | jq\n# Проверить imagePullSecret\nkubectl get pod <name> -o jsonpath='{.spec.imagePullSecrets[*].name}'\nkubectl get sa default -o yaml | grep imagePullSecrets\n# На node — попробовать pull вручную\ncrictl pull <image>\n# Проверить platform\ndocker manifest inspect <image>",
+      "solutions": [
+        "Исправить typo в image name (внимательно перечитать)",
+        "Push image в registry, проверить тег: docker push registry/app:v1",
+        "Создать imagePullSecret: kubectl create secret docker-registry regcred --docker-server=... --docker-username=... --docker-password=...; прикрепить к Pod или ServiceAccount",
+        "На Docker Hub использовать аутентифицированный pull (paid plan или mirror)",
+        "Открыть egress в NetworkPolicy для registry, или DNS resolution",
+        "Build multi-arch images: docker buildx build --platform linux/amd64,linux/arm64 -t image --push",
+        "Сменить imagePullPolicy: IfNotPresent если image уже на node"
+      ],
+      "relatedLessons": [
+        { "title": "Image pull policy", "slug": "04-pods-images/05-image-pull" },
+        { "title": "Dockerfile and images", "slug": "04-pods-images/04-dockerfile-images" }
+      ]
+    },
+    {
+      "id": "crashloopbackoff",
+      "title": "CrashLoopBackOff",
+      "category": "pod-lifecycle",
+      "symptoms": "Pod в Running, container с restartCount растущим и статусом Waiting reason: CrashLoopBackOff. kubelet применяет exponential backoff: 10s, 20s, 40s, 80s, 160s, 300s cap. kubectl describe — Last State: Terminated, Exit Code не 0, или приложение exit 0 сразу.",
+      "causes": [
+        "Application crash: exception в коде, missing dependency, неправильный entrypoint",
+        "Missing/wrong config: переменная окружения не задана, ConfigMap mount не такой как ожидался",
+        "Permission denied: контейнер хочет писать в readOnlyRootFilesystem, или files non-root",
+        "Liveness probe валит контейнер слишком рано (initialDelay мал)",
+        "Команда успешно exit'ает (exit 0) — typical если CMD = 'echo hello', и restartPolicy=Always",
+        "Connection issue к dependency (DB, API) — fail-fast и crash",
+        "OOM Killed (exit 137) — приложение пожирает память больше limit"
+      ],
+      "diagnosis": "kubectl logs <pod>                    # текущий лог\nkubectl logs <pod> --previous          # лог предыдущего container (КЛЮЧЕВОЕ!)\nkubectl describe pod <pod>             # Events, Exit Code, restartCount\nkubectl get pod <pod> -o jsonpath='{.status.containerStatuses[0].lastState}' | jq\n# Exit codes\n# 0 — clean exit, проверь CMD\n# 1 — общая ошибка\n# 125 — docker daemon error\n# 126 — command not executable\n# 127 — command not found\n# 137 — SIGKILL (OOM)\n# 139 — segfault\n# 143 — SIGTERM",
+      "solutions": [
+        "Исправить ошибку в приложении (см. logs --previous)",
+        "Добавить недостающие env vars, ConfigMap, Secrets",
+        "Увеличить liveness probe initialDelaySeconds, добавить startupProbe для медленных apps",
+        "Если CMD заканчивается слишком рано — изменить на long-running процесс",
+        "Увеличить memory limits если OOM, или fix memory leak",
+        "Использовать kubectl debug или sleep команду для interactive отладки: command: ['sh', '-c', 'sleep 1d']"
+      ],
+      "relatedLessons": [
+        { "title": "Pod lifecycle", "slug": "04-pods-images/02-pod-lifecycle" },
+        { "title": "Probe anti-patterns", "slug": "12-probes/04-probe-anti-patterns" }
+      ]
+    },
+    {
+      "id": "oomkilled",
+      "title": "OOMKilled (Exit Code 137)",
+      "category": "pod-lifecycle",
+      "symptoms": "Container terminated с reason: OOMKilled, exitCode: 137. kubectl describe — Last State: Terminated. В системных событиях на node: 'Memory cgroup out of memory: Killed process'. Pod может перезапускаться и снова падать (loop).",
+      "causes": [
+        "Container превысил memory limit (приложение жадно использует RAM)",
+        "Memory leak в приложении",
+        "Загрузка большого dataset в память (in-memory cache, ML model)",
+        "JVM heap не настроен под container limit (старая Java < 10 без -XX:+UseContainerSupport)",
+        "Sidecar тоже потребляет память, считаемую в Pod limit",
+        "Node MemoryPressure — kubelet evict Pod (другой scenario — exit code 137 но reason 'Evicted')"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Last State: Terminated, Reason: OOMKilled, Exit Code: 137\nkubectl top pod <pod> --containers  # текущее потребление\nkubectl get pod <pod> -o jsonpath='{.spec.containers[*].resources}'\n# На node\ndmesg | grep -i 'killed process'\njournalctl -k | grep -i oom\n# Events\nkubectl get events --field-selector reason=OOMKilling",
+      "solutions": [
+        "Увеличить resources.limits.memory у container",
+        "Установить requests.memory ближе к limits — Guaranteed QoS защищает от eviction",
+        "Profile приложение и устранить leak (heap dump для JVM, pprof для Go)",
+        "JVM: -XX:MaxRAMPercentage=75.0 или -Xmx; Node.js: --max-old-space-size",
+        "Если sidecar — посмотреть его memory отдельно, ограничить его",
+        "Увеличить replicas Deployment чтобы распределить нагрузку"
+      ],
+      "relatedLessons": [
+        { "title": "Requests and limits", "slug": "13-resource-management/01-requests-and-limits" },
+        { "title": "QoS classes", "slug": "13-resource-management/02-qos-classes" }
+      ]
+    },
+    {
+      "id": "pending-scheduling",
+      "title": "Pod stuck Pending (FailedScheduling)",
+      "category": "pod-lifecycle",
+      "symptoms": "Pod в статусе Pending долгое время, kubectl describe pod — Events: 'FailedScheduling' с сообщением '0/3 nodes are available: ...'. kubectl get pod -o wide показывает NODE: <none>. Scheduler не может найти подходящий node.",
+      "causes": [
+        "Недостаточно ресурсов: CPU/memory requests превышают allocatable на всех nodes",
+        "nodeSelector / nodeAffinity не matches ни один node",
+        "Taint на node без соответствующего toleration",
+        "PVC не bound (зависит от PV/StorageClass)",
+        "Anti-affinity конфликт: requiredDuringScheduling не может быть satisfied",
+        "Все nodes имеют unschedulable=true (cordoned)",
+        "PodTopologySpreadConstraints не могут быть satisfied"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Events секция\nkubectl get pod <pod> -o jsonpath='{.spec.nodeSelector}'\nkubectl get pod <pod> -o jsonpath='{.spec.affinity}'\nkubectl get pod <pod> -o jsonpath='{.spec.tolerations}'\nkubectl get pod <pod> -o jsonpath='{.spec.containers[*].resources.requests}'\nkubectl describe nodes  # Allocatable, Taints, Labels\nkubectl get nodes --show-labels\nkubectl get nodes -o jsonpath='{.items[*].spec.taints}'\nkubectl get pvc  # если есть volumeClaimTemplates",
+      "solutions": [
+        "Уменьшить resources.requests, или добавить node в кластер (autoscaler)",
+        "Исправить nodeSelector label matching, проверить kubectl get nodes -l <label>",
+        "Добавить toleration: spec.tolerations: [{ key: ..., operator: Equal, value: ..., effect: NoSchedule }]",
+        "Создать PV вручную или fix StorageClass / provisioner",
+        "Ослабить anti-affinity (preferredDuringScheduling вместо required) или добавить node",
+        "kubectl uncordon <node>"
+      ],
+      "relatedLessons": [
+        { "title": "Scheduler", "slug": "02-architecture/04-scheduler" },
+        { "title": "Troubleshooting resources", "slug": "13-resource-management/05-troubleshooting-resources" }
+      ]
+    },
+    {
+      "id": "pod-stuck-terminating",
+      "title": "Pod stuck в Terminating",
+      "category": "pod-lifecycle",
+      "symptoms": "kubectl delete pod возвращает 'deleted', но Pod продолжает висеть в статусе Terminating минуты или часы. kubectl get pod показывает Terminating и deletionTimestamp в past. Новые Pods через ReplicaSet могут не создаваться (для StatefulSet — обязательно ждёт).",
+      "causes": [
+        "Finalizers на Pod (типа kubernetes.io/pv-protection или custom) не удалены контроллером",
+        "Volume не unmount: NFS unresponsive, CSI driver hung, multi-attach issue",
+        "preStop hook hung / sleep слишком долгий + большой terminationGracePeriodSeconds",
+        "Node, на котором был Pod, NotReady (kubelet не отвечает)",
+        "Контейнер игнорирует SIGTERM, ждёт SIGKILL после grace period",
+        "API server / etcd проблемы — delete не applied"
+      ],
+      "diagnosis": "kubectl get pod <pod> -o yaml | grep -A5 finalizers\nkubectl get pod <pod> -o yaml | grep deletionTimestamp\nkubectl describe pod <pod>  # Events\nkubectl get pod <pod> -o jsonpath='{.spec.terminationGracePeriodSeconds}'\n# Проверить node\nkubectl get node\nkubectl describe node <node>\n# На node — статус контейнера\ncrictl ps -a | grep <pod-uid>",
+      "solutions": [
+        "Force delete: kubectl delete pod <pod> --grace-period=0 --force (только если уверен)",
+        "Удалить finalizers вручную: kubectl patch pod <pod> -p '{\"metadata\":{\"finalizers\":null}}'",
+        "Если node NotReady — устранить проблему kubelet/network на node, потом Pod удалится сам",
+        "Уменьшить terminationGracePeriodSeconds или fix preStop hook",
+        "Application должен обрабатывать SIGTERM и graceful shutdown",
+        "Перезапустить kubelet на node если все остальные методы не помогли"
+      ],
+      "relatedLessons": [
+        { "title": "Pod lifecycle", "slug": "04-pods-images/02-pod-lifecycle" },
+        { "title": "Graceful shutdown", "slug": "19-production-patterns/02-graceful-shutdown" }
+      ]
+    },
+    {
+      "id": "init-container-failing",
+      "title": "Init Container failing — Pod в Init:CrashLoopBackOff",
+      "category": "pod-lifecycle",
+      "symptoms": "Pod в статусе Init:0/2, Init:CrashLoopBackOff, или Init:Error. Main containers не стартуют. kubectl get pod — STATUS: Init:CrashLoopBackOff, READY: 0/n.",
+      "causes": [
+        "Init container скрипт fail (exit code не 0)",
+        "Init container ждёт dependency (DB, API) которая не доступна",
+        "Permission issue — init нужен root для chown volume но pod runAsNonRoot",
+        "Wrong image / wrong command в init",
+        "Timeout: init требует больше времени чем activeDeadlineSeconds Pod",
+        "ConfigMap / Secret для init не существует"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Init Containers секция\nkubectl logs <pod> -c <init-container-name>\nkubectl logs <pod> -c <init-container-name> --previous\nkubectl get pod <pod> -o jsonpath='{.status.initContainerStatuses[*]}' | jq",
+      "solutions": [
+        "Fix init script (exit 0 при успехе)",
+        "Проверить что dependency dostupna: nslookup, telnet из init container",
+        "Init может бежать с разным securityContext чем main containers",
+        "Использовать busybox / alpine для wait-for-it pattern",
+        "Увеличить timeoutы у dependency check loops"
+      ],
+      "relatedLessons": [
+        { "title": "Init containers", "slug": "11-multi-container-patterns/02-init-containers" }
+      ]
+    },
+    {
+      "id": "createcontainerconfigerror",
+      "title": "CreateContainerConfigError",
+      "category": "pod-lifecycle",
+      "symptoms": "Pod в статусе Pending или Running, container в Waiting с reason: CreateContainerConfigError. kubectl describe — Events: 'Error: configmap \"xxx\" not found' / 'Error: secret \"xxx\" not found' / 'Error: couldn't find key xxx in ConfigMap'.",
+      "causes": [
+        "ConfigMap или Secret referenced в env/volumeMount не существует в namespace",
+        "Опечатка в name ConfigMap/Secret",
+        "Ключ в ConfigMap/Secret не существует (configMapKeyRef.key)",
+        "Cross-namespace reference — ConfigMap не в том namespace что Pod",
+        "Secret имеет неверный type для использования (например tls без tls.crt/tls.key)"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Events\nkubectl get configmap -n <ns>\nkubectl get secret -n <ns>\nkubectl get pod <pod> -o jsonpath='{.spec.containers[*].envFrom}' | jq\nkubectl get pod <pod> -o jsonpath='{.spec.volumes[*].configMap}' | jq\n# Проверить ключи\nkubectl get configmap <name> -o jsonpath='{.data}' | jq keys",
+      "solutions": [
+        "Создать недостающий ConfigMap / Secret: kubectl create configmap ...",
+        "Исправить опечатку в spec",
+        "Создать ConfigMap в namespace Pod (нельзя ссылаться на другой NS)",
+        "Использовать optional: true в configMapKeyRef если ключ может отсутствовать",
+        "Проверить совпадение type secret (Opaque, kubernetes.io/tls etc)"
+      ],
+      "relatedLessons": [
+        { "title": "ConfigMap consumption", "slug": "06-configmaps-secrets/02-configmap-consumption" },
+        { "title": "Secret consumption", "slug": "06-configmaps-secrets/04-secret-consumption" }
+      ]
+    },
+    {
+      "id": "insufficient-resources",
+      "title": "Insufficient CPU / Memory (Pending)",
+      "category": "scheduling",
+      "symptoms": "Pod в Pending. Events: '0/3 nodes are available: 3 Insufficient cpu' или 'Insufficient memory'. Scheduler видит nodes, но allocatable < requests Pod.",
+      "causes": [
+        "Pod requests слишком большие — нет node с таким свободным запасом",
+        "Кластер близок к full — старые Pods не освободили ресурсы",
+        "Allocatable меньше capacity из-за system-reserved / kube-reserved / eviction-hard reserve",
+        "ResourceQuota namespace ограничивает summa requests"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Events\nkubectl describe nodes | grep -A 5 Allocated\nkubectl get nodes -o custom-columns='NAME:.metadata.name,CPU:.status.allocatable.cpu,MEM:.status.allocatable.memory'\nkubectl top nodes\nkubectl get resourcequota -n <ns>\n# Summary всех requests по namespace\nkubectl get pods -A -o json | jq '[.items[].spec.containers[].resources.requests.cpu] | length'",
+      "solutions": [
+        "Уменьшить resources.requests Pod (если over-provisioned)",
+        "Добавить nodes в кластер (cluster autoscaler scales up при Pending Pods)",
+        "Evict / drain noisy neighbors, scale-down неважные workloads",
+        "Увеличить ResourceQuota если ограничение namespace-level",
+        "Использовать priorityClassName + preemption для critical workloads"
+      ],
+      "relatedLessons": [
+        { "title": "Requests and limits", "slug": "13-resource-management/01-requests-and-limits" },
+        { "title": "ResourceQuota", "slug": "13-resource-management/04-resourcequota" }
+      ]
+    },
+    {
+      "id": "nodeselector-mismatch",
+      "title": "nodeSelector / nodeAffinity mismatch",
+      "category": "scheduling",
+      "symptoms": "Pod в Pending. Events: '0/3 nodes are available: 3 node(s) didn't match Pod's node affinity/selector'. Pod указал nodeSelector или affinity, но ни один node не имеет matching labels.",
+      "causes": [
+        "Label на node не задан или другой ключ/значение",
+        "Опечатка в значении (disktype=sssd вместо ssd)",
+        "Все nodes с нужным label cordoned / drained",
+        "requiredDuringSchedulingIgnoredDuringExecution affinity, который не satisfied"
+      ],
+      "diagnosis": "kubectl describe pod <pod>\nkubectl get pod <pod> -o jsonpath='{.spec.nodeSelector}'\nkubectl get pod <pod> -o jsonpath='{.spec.affinity}' | jq\nkubectl get nodes --show-labels\nkubectl get nodes -l <expected-label>\n# Перепроверить значение\nkubectl describe node worker-1 | grep -i label",
+      "solutions": [
+        "Добавить label на node: kubectl label node worker-1 disktype=ssd",
+        "Исправить опечатку в Pod spec",
+        "Использовать preferredDuringScheduling вместо required для мягкого предпочтения",
+        "Расширить selector (matchExpressions с In вместо single value)"
+      ],
+      "relatedLessons": [
+        { "title": "Scheduler", "slug": "02-architecture/04-scheduler" }
+      ]
+    },
+    {
+      "id": "taint-without-toleration",
+      "title": "Taint на node — Pod не schedule",
+      "category": "scheduling",
+      "symptoms": "Pod в Pending. Events: '0/3 nodes are available: 1 node(s) had taint {key: value}, that the pod didn't tolerate'. Control plane nodes часто имеют node-role.kubernetes.io/control-plane:NoSchedule.",
+      "causes": [
+        "Control-plane taint — Pod пытается schedule на master без toleration",
+        "GPU/специализированные nodes имеют taint типа dedicated=gpu:NoSchedule",
+        "kubectl taint вручную добавил taint",
+        "NotReady taint (node.kubernetes.io/not-ready:NoSchedule) automatically added kubelet'ом",
+        "Memory/disk pressure taints автоматически applied"
+      ],
+      "diagnosis": "kubectl describe pod <pod>\nkubectl describe node <node> | grep -A3 Taints\nkubectl get nodes -o jsonpath='{.items[*].spec.taints}'\nkubectl get pod <pod> -o jsonpath='{.spec.tolerations}' | jq",
+      "solutions": [
+        "Добавить toleration в Pod spec: tolerations: [{ key: dedicated, operator: Equal, value: gpu, effect: NoSchedule }]",
+        "Использовать operator: Exists без value — match любое значение ключа",
+        "Удалить taint если он не нужен: kubectl taint node worker-1 dedicated-",
+        "Для system workloads tolerate все: tolerations: [{ operator: Exists }]"
+      ],
+      "relatedLessons": [
+        { "title": "Scheduler", "slug": "02-architecture/04-scheduler" }
+      ]
+    },
+    {
+      "id": "service-not-reachable",
+      "title": "Service не доступен из Pod",
+      "category": "networking",
+      "symptoms": "Из одного Pod curl http://service-name отдаёт connection refused, timeout, или DNS resolution fails. kubectl get svc показывает ClusterIP, но запросы не доходят до backend Pods.",
+      "causes": [
+        "Service selector не совпадает с labels Pods — EndpointSlices пустые",
+        "Backend Pods не Ready (readiness probe fail) — не в EndpointSlices",
+        "Pods слушают на другом порту чем targetPort",
+        "NetworkPolicy блокирует ingress на backend Pods",
+        "Service в другом namespace — нужно FQDN <svc>.<ns>.svc.cluster.local",
+        "kube-proxy crashed на node клиента или сервера",
+        "Pods используют hostNetwork и Service selector не совпадает"
+      ],
+      "diagnosis": "kubectl get svc <name> -o wide\nkubectl get endpointslices -l kubernetes.io/service-name=<name>\nkubectl describe svc <name>  # Endpoints field\nkubectl get pods -l <selector> --show-labels\nkubectl get pod <pod> -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'\nkubectl exec -it <client-pod> -- nslookup <service>\nkubectl exec -it <client-pod> -- curl -v http://<service>:<port>\nkubectl exec -it <client-pod> -- wget -O- http://<service-ip>:<port>",
+      "solutions": [
+        "Исправить selector Service — должен совпадать с labels Pods",
+        "Дождаться Ready Pods, fix readiness probe если она fail unjustly",
+        "Согласовать targetPort с containerPort приложения",
+        "Добавить NetworkPolicy ingress rule разрешающий трафик от клиента",
+        "Использовать FQDN для cross-namespace: backend.api.svc.cluster.local",
+        "Перезапустить kube-proxy: kubectl rollout restart ds/kube-proxy -n kube-system"
+      ],
+      "relatedLessons": [
+        { "title": "Endpoints and EndpointSlices", "slug": "08-services-networking/04-endpoints-endpointslices" },
+        { "title": "Service discovery patterns", "slug": "08-services-networking/05-service-discovery-patterns" }
+      ]
+    },
+    {
+      "id": "dns-resolution-fails",
+      "title": "DNS resolution не работает в Pod",
+      "category": "networking",
+      "symptoms": "nslookup из Pod возвращает 'server can't find ...: NXDOMAIN' или timeout. Запросы по DNS-имени Service fail, но по ClusterIP работают. Application logs показывают 'no such host', 'getaddrinfo ENOTFOUND'.",
+      "causes": [
+        "CoreDNS pods crashed или не Ready",
+        "Service kube-dns не доступен с node Pod (NetworkPolicy блокирует egress на 10.96.0.10:53)",
+        "/etc/resolv.conf в Pod неверный (dnsPolicy: None без dnsConfig)",
+        "Search domain не включает нужный namespace — short name только в same NS",
+        "ndots: 5 default — много extra queries (foo.com.<ns>.svc.cluster.local etc), внешние имена тормозят",
+        "Upstream DNS broken — внешние имена не резолвятся",
+        "CoreDNS не имеет permissions watch endpoints (RBAC issue)"
+      ],
+      "diagnosis": "kubectl get pods -n kube-system -l k8s-app=kube-dns\nkubectl logs -n kube-system -l k8s-app=kube-dns\nkubectl get svc kube-dns -n kube-system\nkubectl exec -it <pod> -- cat /etc/resolv.conf\nkubectl exec -it <pod> -- nslookup kubernetes.default\nkubectl exec -it <pod> -- nslookup google.com\n# Проверить ConfigMap CoreDNS\nkubectl get cm coredns -n kube-system -o yaml\n# Test conectivity к DNS Service IP\nkubectl exec -it <pod> -- nc -zv 10.96.0.10 53",
+      "solutions": [
+        "Перезапустить CoreDNS: kubectl rollout restart deployment/coredns -n kube-system",
+        "Добавить NetworkPolicy egress для UDP 53 на kube-system",
+        "Использовать FQDN для cross-namespace (api.prod.svc.cluster.local)",
+        "Снизить ndots в Pod: dnsConfig: { options: [{ name: ndots, value: '2' }] }",
+        "Проверить upstream в CoreDNS Corefile (forward . /etc/resolv.conf)",
+        "NodeLocal DNSCache для уменьшения load и улучшения latency"
+      ],
+      "relatedLessons": [
+        { "title": "Service discovery patterns", "slug": "08-services-networking/05-service-discovery-patterns" }
+      ]
+    },
+    {
+      "id": "ingress-404-502",
+      "title": "Ingress отдаёт 404 / 502 / 503",
+      "category": "networking",
+      "symptoms": "Запрос на Ingress endpoint возвращает 404 'default backend - 404' (NGINX), 502 Bad Gateway, или 503 Service Unavailable. Service напрямую работает корректно (curl ClusterIP — OK).",
+      "causes": [
+        "404: rule не matches Host или path — typo, неверный pathType",
+        "404: ingressClassName не указан, или нет default IngressClass",
+        "404: Service name в backend не существует или в другом namespace",
+        "502: backend Pod не отвечает или crash'ит",
+        "502: targetPort неверный, controller не может connect",
+        "503: backend Service не имеет endpoints (Pods not Ready)",
+        "TLS issue: certificate невалидный, hostname mismatch"
+      ],
+      "diagnosis": "kubectl get ingress\nkubectl describe ingress <name>\nkubectl get svc <backend-service>\nkubectl get endpointslices -l kubernetes.io/service-name=<backend>\nkubectl get ingressclass\nkubectl logs -n ingress-nginx -l app.kubernetes.io/component=controller --tail=100\n# Bypass Ingress\nkubectl port-forward svc/<backend> 8080:80\ncurl -v -H 'Host: app.example.com' http://<ingress-ip>/path",
+      "solutions": [
+        "Проверить host + path в правилах Ingress, pathType: Prefix vs Exact",
+        "Указать ingressClassName в Ingress, или назначить default IngressClass",
+        "Исправить service.name и service.port в backend",
+        "Fix backend app — посмотри logs Pod и probes",
+        "Согласовать backend service port и Pod targetPort",
+        "Проверить readiness probe — Pods должны быть Ready",
+        "Обновить TLS Secret (cert-manager или вручную)"
+      ],
+      "relatedLessons": [
+        { "title": "Ingress rules", "slug": "09-ingress-gateway/02-ingress-rules" },
+        { "title": "Ingress controller setup", "slug": "09-ingress-gateway/03-ingress-controller-setup" }
+      ]
+    },
+    {
+      "id": "networkpolicy-blocking",
+      "title": "NetworkPolicy блокирует traffic",
+      "category": "networking",
+      "symptoms": "После применения NetworkPolicy одни Pods перестали общаться с другими, DNS перестал работать, или внешние API недоступны. Раньше всё работало.",
+      "causes": [
+        "Default deny включён (policyTypes: Ingress, Egress) но не все нужные правила добавлены",
+        "Forgot to allow DNS egress (UDP 53 to kube-system) — все DNS-имена ломаются",
+        "namespaceSelector не matches kube-system (по default нет label kubernetes.io/metadata.name)",
+        "podSelector pyramid: Policy выбирает не те Pods (пустой selector = ВСЕ Pods в NS)",
+        "CNI не поддерживает NetworkPolicy (Flannel default — нет; нужен Calico, Cilium, Weave)",
+        "Egress policy блокирует API server endpoint (для in-cluster API calls)",
+        "Pod selector в from/to пустой = ANY Pod, но затронутый namespaceSelector ограничивает"
+      ],
+      "diagnosis": "kubectl get networkpolicy -A\nkubectl describe networkpolicy <name> -n <ns>\nkubectl get pod <client> --show-labels\nkubectl get pod <server> --show-labels\n# Test без policy (временно удалить)\nkubectl delete networkpolicy <name> -n <ns>\n# Cilium\nhubble observe --to-pod <pod>\nhubble observe --verdict DROPPED\n# Calico\ncalicoctl get networkpolicy\ncalicoctl get profile",
+      "solutions": [
+        "Добавить explicit allow для DNS: egress to namespaceSelector matching kube-system, ports UDP/TCP 53",
+        "Залейбить namespaces: kubectl label ns kube-system kubernetes.io/metadata.name=kube-system (с v1.22 это automatic)",
+        "Указать узкий podSelector — НЕ пустой если не хотим affect everyone",
+        "Сменить CNI на поддерживающий NetworkPolicy",
+        "Добавить allow egress на API server: ports tcp 443 to ipBlock с cluster CIDR",
+        "Использовать observability (Cilium Hubble) для tracing drops"
+      ],
+      "relatedLessons": [
+        { "title": "Troubleshooting policies", "slug": "10-network-policies/05-troubleshooting-policies" },
+        { "title": "Common patterns", "slug": "10-network-policies/03-common-patterns" }
+      ]
+    },
+    {
+      "id": "cross-namespace-lb",
+      "title": "Cross-namespace LoadBalancer / Ingress access issue",
+      "category": "networking",
+      "symptoms": "Ingress в namespace ingress-nginx указывает на Service в другом namespace и возвращает 503 / Service not found. Или LoadBalancer Service ссылается на Pods, которые в другом namespace.",
+      "causes": [
+        "Ingress backend.service.name — Service должен быть в ТОМ ЖЕ namespace что Ingress",
+        "LoadBalancer Service selector matches только Pods в его namespace",
+        "Gateway API HTTPRoute в другом namespace без ReferenceGrant",
+        "ExternalName Service не настроен правильно"
+      ],
+      "diagnosis": "kubectl get ingress -A -o wide\nkubectl get ing <name> -n <ns> -o yaml  # backend.service.name\nkubectl get svc -A | grep <backend-name>\n# Gateway API\nkubectl get httproute -A\nkubectl get referencegrant -A",
+      "solutions": [
+        "Создать Ingress в namespace где backend Service",
+        "Использовать ExternalName Service-proxy: в Ingress namespace create Service type=ExternalName pointing to real-svc.other-ns.svc.cluster.local",
+        "Gateway API: создать ReferenceGrant в backend namespace разрешающий cross-NS reference",
+        "Перенести Service в namespace Ingress (если возможно)"
+      ],
+      "relatedLessons": [
+        { "title": "Gateway API", "slug": "09-ingress-gateway/04-gateway-api" }
+      ]
+    },
+    {
+      "id": "pvc-pending",
+      "title": "PVC stuck в Pending — no matching PV",
+      "category": "storage",
+      "symptoms": "kubectl get pvc показывает STATUS: Pending. Описание показывает 'no persistent volumes available for this claim and no storage class is set' или 'waiting for first consumer to be created before binding'.",
+      "causes": [
+        "Нет default StorageClass и в PVC не указан storageClassName",
+        "StorageClass указан, но provisioner не установлен (CSI driver не работает)",
+        "Static PV не существует с подходящими параметрами (size, accessModes, storageClassName)",
+        "volumeBindingMode: WaitForFirstConsumer — нормальное состояние пока Pod не создан",
+        "PVC размер больше чем любой available PV",
+        "AccessMode PVC не поддерживается provisioner (RWX на EBS — невозможно)"
+      ],
+      "diagnosis": "kubectl get pvc\nkubectl describe pvc <name>  # Events\nkubectl get pv\nkubectl get sc  # default помечен (default)\nkubectl describe sc <name>  # provisioner\nkubectl get pods -n kube-system | grep csi  # provisioner работает?\nkubectl get events --field-selector reason=ProvisioningFailed",
+      "solutions": [
+        "Указать storageClassName в PVC, или назначить default SC",
+        "Установить / fix CSI driver (logs csi-controller, csi-node)",
+        "Создать static PV с подходящими полями",
+        "Если WaitForFirstConsumer — создать Pod, использующий PVC",
+        "Уменьшить request.storage в PVC",
+        "Сменить accessMode на supported (RWO для EBS, RWX для EFS/NFS)"
+      ],
+      "relatedLessons": [
+        { "title": "PV and PVC basics", "slug": "07-storage/02-pv-pvc-basics" },
+        { "title": "StorageClass dynamic", "slug": "07-storage/03-storage-class-dynamic" }
+      ]
+    },
+    {
+      "id": "multi-attach-error",
+      "title": "Multi-Attach Error — RWO PVC между nodes",
+      "category": "storage",
+      "symptoms": "Pod в Pending. Events: 'Multi-Attach error for volume \"pvc-xxx\" Volume is already used by pod(s) other-pod' или 'FailedAttachVolume'. Возникает при rolling update RWO PVC, или Pod move между nodes.",
+      "causes": [
+        "PVC с accessMode RWO монтируется в Pod на node A, новый Pod schedule на node B",
+        "Старый Pod не удалился полностью (stuck Terminating)",
+        "Block storage (EBS, GCE PD) attached к одному VM exclusively",
+        "Несколько replicas Deployment пытаются маунтить one RWO PVC",
+        "Node failure: kubelet on old node не отвечает, controller не может detach"
+      ],
+      "diagnosis": "kubectl describe pod <new-pod>\nkubectl get pvc <name>\nkubectl get volumeattachment\nkubectl describe pv <pv-name>\n# Найти старый pod\nkubectl get pods -A -o json | jq '.items[] | select(.spec.volumes[]?.persistentVolumeClaim.claimName==\"<pvc>\")'",
+      "solutions": [
+        "Удалить старый Pod (force delete если stuck): kubectl delete pod <old> --grace-period=0 --force",
+        "Перенести PVC на StatefulSet — у каждого Pod свой PVC через volumeClaimTemplates",
+        "Использовать RWX storage (NFS, EFS, CephFS) если действительно нужен shared",
+        "Recreate strategy в Deployment вместо RollingUpdate для RWO PVC",
+        "Удалить stale VolumeAttachment вручную: kubectl delete volumeattachment <name>",
+        "Drain старый node если он не Ready"
+      ],
+      "relatedLessons": [
+        { "title": "PVC in pods", "slug": "07-storage/04-pvc-in-pods" },
+        { "title": "StatefulSet", "slug": "05-workloads/05-statefulset" }
+      ]
+    },
+    {
+      "id": "storageclass-missing",
+      "title": "StorageClass missing — PVC не bound",
+      "category": "storage",
+      "symptoms": "PVC stuck Pending. Events: 'storageclass.storage.k8s.io \"standard\" not found'. Кластер не имеет default StorageClass или указанный SC удалён.",
+      "causes": [
+        "Default StorageClass отсутствует и PVC не задаёт storageClassName",
+        "StorageClass был удалён (а PVC ссылается)",
+        "Опечатка в storageClassName в PVC",
+        "Bare-metal кластер без storage provisioner"
+      ],
+      "diagnosis": "kubectl get sc\nkubectl get sc -o jsonpath='{.items[?(@.metadata.annotations.storageclass\\.kubernetes\\.io/is-default-class==\"true\")].metadata.name}'\nkubectl describe pvc <name>",
+      "solutions": [
+        "Создать StorageClass: kubectl apply -f sc.yaml с provisioner вашего CSI",
+        "Назначить default: kubectl annotate sc <name> storageclass.kubernetes.io/is-default-class=true",
+        "Установить CSI driver для облака (ebs-csi, gce-pd-csi) или local-path-provisioner для bare-metal",
+        "Исправить опечатку в PVC"
+      ],
+      "relatedLessons": [
+        { "title": "StorageClass dynamic", "slug": "07-storage/03-storage-class-dynamic" }
+      ]
+    },
+    {
+      "id": "emptydir-disk-pressure",
+      "title": "emptyDir вызывает Pod eviction (DiskPressure)",
+      "category": "storage",
+      "symptoms": "Pod evicted, kubectl describe — 'Evicted' / 'The node was low on resource: ephemeral-storage'. Container уходил в OOM-like при больших файлах в /tmp.",
+      "causes": [
+        "emptyDir растёт до bigger size, заполняя node disk",
+        "Node ephemeral-storage approached eviction threshold (nodefs.available < 10% by default)",
+        "Нет sizeLimit на emptyDir — нет ограничения",
+        "Log files в контейнере накапливаются (writable layer)",
+        "medium: Memory emptyDir не подсчитан в memory limit правильно"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Reason: Evicted\nkubectl get events --field-selector reason=Evicted\nkubectl describe node <node>  # Conditions, Allocated\ndf -h /var/lib/kubelet  # на node\ndu -sh /var/lib/kubelet/pods/*/volumes/kubernetes.io~empty-dir/*",
+      "solutions": [
+        "Добавить sizeLimit к emptyDir: emptyDir: { sizeLimit: 1Gi }",
+        "Установить ephemeral-storage requests/limits на container",
+        "Перевести на PVC если данные persistent",
+        "Очистить старые logs / temp files в приложении",
+        "Increase node disk size, или add nodes",
+        "Использовать medium: Memory только для маленьких volumes (учитывать memory limit)"
+      ],
+      "relatedLessons": [
+        { "title": "Volumes overview", "slug": "07-storage/01-volumes-overview" }
+      ]
+    },
+    {
+      "id": "configmap-update-not-applied",
+      "title": "ConfigMap update не подхватился в Pod",
+      "category": "config-secrets",
+      "symptoms": "После kubectl apply / edit ConfigMap, новое значение не появилось в контейнере. Приложение использует старую конфигурацию. Файл в volume — тоже старый.",
+      "causes": [
+        "ConfigMap mounted через subPath — обновления НЕ подхватываются автоматически",
+        "ConfigMap используется через env vars — обновления НЕ применяются (нужен restart Pod)",
+        "kubelet syncFrequency задержка (~1 минута для volume updates)",
+        "Приложение читает файл один раз при старте и кэширует",
+        "ConfigMap имеет immutable: true — обновления невозможны",
+        "Pod использовал старую revision RS, deploy не triggered"
+      ],
+      "diagnosis": "kubectl get cm <name> -o yaml  # current value\nkubectl exec <pod> -- cat /etc/config/<file>\nkubectl describe pod <pod>  # mounted volumes, subPath\nkubectl get pod <pod> -o yaml | grep -A5 subPath\nkubectl get pod <pod> -o yaml | grep -B1 -A3 envFrom",
+      "solutions": [
+        "Убрать subPath, mount directory целиком — обновления автоматические",
+        "Триггерить rollout deployment при ConfigMap update: kubectl rollout restart deployment/<name>",
+        "Использовать tool типа Reloader / ConfigMap-Reload для auto-restart Pods",
+        "Подождать ~1 минуту kubelet sync (для non-subPath mounts)",
+        "Приложение должно перечитывать конфиг (SIGHUP, file watch)",
+        "Для immutable — создать новый ConfigMap с другим именем и обновить Deployment"
+      ],
+      "relatedLessons": [
+        { "title": "ConfigMap consumption", "slug": "06-configmaps-secrets/02-configmap-consumption" },
+        { "title": "ConfigMap/Secret update patterns", "slug": "06-configmaps-secrets/05-configmap-secret-update-patterns" }
+      ]
+    },
+    {
+      "id": "secret-not-mounted",
+      "title": "Secret не mounted / не виден в Pod",
+      "category": "config-secrets",
+      "symptoms": "Pod стартует, но приложение fail с 'credentials not found'. Файл с secret отсутствует или пустой. env var из Secret не передан.",
+      "causes": [
+        "Опечатка в name Secret или key",
+        "Secret в другом namespace чем Pod — cross-namespace не работает напрямую",
+        "Secret type не соответствует (tls без tls.crt/tls.key полей)",
+        "ServiceAccount не существует или нет permissions read Secret",
+        "defaultMode на projected secret слишком restrictive (file unreadable)",
+        "imagePullSecret не type kubernetes.io/dockerconfigjson"
+      ],
+      "diagnosis": "kubectl get secret <name> -n <ns>\nkubectl describe pod <pod>  # Events, Volumes\nkubectl exec <pod> -- ls -la /path/to/secret\nkubectl exec <pod> -- cat /path/to/secret/key\nkubectl get pod <pod> -o jsonpath='{.spec.volumes[*].secret}' | jq\nkubectl get secret <name> -o jsonpath='{.type}'",
+      "solutions": [
+        "Создать Secret в namespace Pod",
+        "Исправить name / key spec",
+        "Использовать правильный type: kubernetes.io/tls для TLS, Opaque для general",
+        "Установить defaultMode: 0400 для секретов (читаемо owner)",
+        "Использовать external-secrets для синхронизации из Vault/AWS Secrets Manager",
+        "Проверить RBAC permissions ServiceAccount"
+      ],
+      "relatedLessons": [
+        { "title": "Secrets types", "slug": "06-configmaps-secrets/03-secrets-types" },
+        { "title": "Secret consumption", "slug": "06-configmaps-secrets/04-secret-consumption" }
+      ]
+    },
+    {
+      "id": "imagepullsecret-not-working",
+      "title": "imagePullSecret не работает — pull denied",
+      "category": "config-secrets",
+      "symptoms": "Pod не может pull image из private registry. Events: 'Failed to pull image ... unauthorized' / '403 Forbidden' даже несмотря на наличие imagePullSecret. ImagePullBackOff несмотря на secret.",
+      "causes": [
+        "Secret в другом namespace чем Pod",
+        "Secret type не kubernetes.io/dockerconfigjson",
+        "Wrong registry URL в secret (https://, http://, без protocol — important)",
+        "Token истёк (для cloud registries auth tokens живут часы)",
+        "Учётка не имеет permissions на конкретный repo",
+        "imagePullSecret не указан в Pod spec / ServiceAccount",
+        "Server мнения отличаются: registry.example.com vs registry.example.com:443"
+      ],
+      "diagnosis": "kubectl get secret <name> -n <ns> -o yaml\nkubectl get secret <name> -o jsonpath='{.type}'\nkubectl get secret <name> -o jsonpath='{.data.\\.dockerconfigjson}' | base64 -d | jq\nkubectl describe pod <pod>  # Events\nkubectl get pod <pod> -o jsonpath='{.spec.imagePullSecrets}'\nkubectl get sa default -o jsonpath='{.imagePullSecrets}'\n# Test pull вручную на node\ncrictl pull --auth user:pass <image>",
+      "solutions": [
+        "Recreate secret: kubectl create secret docker-registry regcred --docker-server=<url> --docker-username=<u> --docker-password=<p>",
+        "Создать в правильном namespace или duplicate в нужный",
+        "Прикрепить к ServiceAccount чтобы auto-apply всем Pods: kubectl patch sa default -p '{\"imagePullSecrets\":[{\"name\":\"regcred\"}]}'",
+        "Для AWS ECR — использовать IAM роль через IRSA вместо static secret",
+        "Refresh token периодически (CronJob с aws ecr get-login-password)",
+        "Сверить registry URL точно (включая порт, scheme)"
+      ],
+      "relatedLessons": [
+        { "title": "Image pull policy", "slug": "04-pods-images/05-image-pull" }
+      ]
+    },
+    {
+      "id": "rbac-forbidden",
+      "title": "Forbidden 403 — RBAC denial",
+      "category": "rbac-security",
+      "symptoms": "kubectl или приложение получает 'Error from server (Forbidden)': User/ServiceAccount 'xxx' cannot 'verb' resource 'yyy' in API group 'zzz'. API call не проходит authorization.",
+      "causes": [
+        "Нет Role/ClusterRole с нужным verb на resource",
+        "Нет RoleBinding/ClusterRoleBinding к subject",
+        "Subject типа ServiceAccount но binding к User (не matches)",
+        "RoleBinding в неверном namespace",
+        "ClusterRole используется через RoleBinding но resource cluster-scoped (нужен ClusterRoleBinding)",
+        "resourceNames ограничивает только конкретные объекты",
+        "API group неверный: '' (core) vs 'apps' vs 'batch'"
+      ],
+      "diagnosis": "kubectl auth can-i <verb> <resource> --as=<user> -n <ns>\nkubectl auth can-i list pods --as=system:serviceaccount:default:my-sa\nkubectl get role,rolebinding -A | grep <subject>\nkubectl get clusterrole,clusterrolebinding | grep <subject>\nkubectl describe rolebinding <name> -n <ns>\n# Detailed permissions\nkubectl auth can-i --list --as=<user>",
+      "solutions": [
+        "Создать Role: rules с правильным apiGroups, resources, verbs",
+        "Bind через RoleBinding (namespaced) или ClusterRoleBinding (cluster-wide)",
+        "Использовать встроенные ClusterRoles: view, edit, admin, cluster-admin",
+        "Aggregate permissions через aggregationRule",
+        "Использовать impersonation для testing: kubectl --as=...",
+        "Для cluster-scoped resources — ClusterRoleBinding обязателен"
+      ],
+      "relatedLessons": [
+        { "title": "RBAC", "slug": "14-security/03-rbac" }
+      ]
+    },
+    {
+      "id": "psa-violation",
+      "title": "Pod blocked by Pod Security Standards",
+      "category": "rbac-security",
+      "symptoms": "kubectl apply возвращает 'violates PodSecurity \"restricted:latest\": ...' или warning. Pod не создаётся / с warning. Описывает конкретное нарушение: runAsNonRoot, allowPrivilegeEscalation, capabilities, seccompProfile.",
+      "causes": [
+        "Namespace помечен PSS labels (pod-security.kubernetes.io/enforce: restricted)",
+        "Pod нарушает: runAsRoot, hostPath volume, privileged container, добавляет capabilities",
+        "Образ запускается как root (USER 0 в Dockerfile)",
+        "Нет seccompProfile.type: RuntimeDefault при PSS Restricted",
+        "allowPrivilegeEscalation: true (default — нужно явно false)"
+      ],
+      "diagnosis": "kubectl get ns <ns> -o yaml | grep pod-security\nkubectl describe ns <ns> | grep Labels\n# Текст ошибки очень подробен — читать целиком\nkubectl apply --dry-run=server -f pod.yaml\n# Кто запретил\nkubectl get events --field-selector reason=FailedCreate",
+      "solutions": [
+        "Привести Pod к PSS Restricted: runAsNonRoot, runAsUser, capabilities drop ALL, seccompProfile RuntimeDefault, allowPrivilegeEscalation false, readOnlyRootFilesystem if possible",
+        "Перебилдить image с non-root USER (USER 10001)",
+        "Сменить level namespace на более слабый (baseline вместо restricted) — НЕ для prod",
+        "Использовать exemption (только для special workloads, kube-system)",
+        "Перенести privileged workload в отдельный namespace c baseline"
+      ],
+      "relatedLessons": [
+        { "title": "Pod Security Standards", "slug": "14-security/04-pod-security-standards" },
+        { "title": "Security context", "slug": "14-security/01-security-context" }
+      ]
+    },
+    {
+      "id": "sa-token-expired",
+      "title": "ServiceAccount token expired / invalid",
+      "category": "rbac-security",
+      "symptoms": "Приложение, использующее SA token для in-cluster API calls, получает 'Unauthorized' или 401. Старые client libraries не handle token rotation. CronJob, запускающийся раз в неделю, может видеть expired token.",
+      "causes": [
+        "TokenRequest bound tokens (v1.22+) auto-rotated каждый час, library должна re-read /var/run/secrets/kubernetes.io/serviceaccount/token",
+        "Legacy long-lived token Secret deprecated в v1.24+, не создаётся automatically",
+        "Изменилась audience у token (если used kubectl create token --audience)",
+        "automountServiceAccountToken: false — token не mounted вообще",
+        "SA удалён — token invalid"
+      ],
+      "diagnosis": "kubectl exec <pod> -- cat /var/run/secrets/kubernetes.io/serviceaccount/token | head -c50\nkubectl exec <pod> -- ls -la /var/run/secrets/kubernetes.io/serviceaccount/\nkubectl get sa <name> -o yaml\nkubectl get pod <pod> -o yaml | grep automountServiceAccountToken\n# Decode JWT\nkubectl exec <pod> -- cat /var/run/secrets/kubernetes.io/serviceaccount/token | cut -d. -f2 | base64 -d",
+      "solutions": [
+        "Обновить client library до использующей file watch или re-reading token (client-go это делает auto)",
+        "Использовать TokenRequestProjection в Pod spec с expirationSeconds",
+        "Для legacy approach — manually create Secret типа kubernetes.io/service-account-token (но deprecated)",
+        "Restart Pod чтобы получить свежий token",
+        "Установить automountServiceAccountToken: true"
+      ],
+      "relatedLessons": [
+        { "title": "Service accounts", "slug": "14-security/02-service-accounts" }
+      ]
+    },
+    {
+      "id": "liveness-probe-loop",
+      "title": "Liveness probe fail loop — Pod рестартится",
+      "category": "application",
+      "symptoms": "Pod рестартится каждые ~30-60 секунд. kubectl describe — Events: 'Liveness probe failed: HTTP probe failed with statuscode: ...' или connection refused. restartCount растёт.",
+      "causes": [
+        "Probe настроен на неверный path / port",
+        "initialDelaySeconds слишком мал — приложение ещё не запустилось",
+        "App slow startup без startupProbe — liveness валит до того как app ready",
+        "App overload — health endpoint медленный, timeoutSeconds слишком мал",
+        "DNS/dependency check в health endpoint — fail при transient issues",
+        "Liveness слишком aggressive (failureThreshold: 1) — flapping",
+        "GC pause / IO stalls делают app temporarily unresponsive"
+      ],
+      "diagnosis": "kubectl describe pod <pod>  # Events с probe failures\nkubectl logs <pod> --previous\nkubectl get pod <pod> -o jsonpath='{.spec.containers[*].livenessProbe}' | jq\nkubectl exec <pod> -- wget -O- http://localhost:8080/healthz\n# kubelet probe logs\njournalctl -u kubelet | grep -i probe",
+      "solutions": [
+        "Согласовать probe path/port с приложением",
+        "Добавить startupProbe с failureThreshold * periodSeconds покрывающим startup time",
+        "Увеличить initialDelaySeconds или периодичность",
+        "Увеличить timeoutSeconds (default 1s часто мало)",
+        "Liveness endpoint должен быть LIGHTWEIGHT — никаких DB checks (это readiness)",
+        "Failure threshold: 3 (default) или больше для tolerance",
+        "Если в коде long GC — fix или увеличить probe timeouts"
+      ],
+      "relatedLessons": [
+        { "title": "Probe anti-patterns", "slug": "12-probes/04-probe-anti-patterns" },
+        { "title": "Probe timing", "slug": "12-probes/03-probe-timing" }
+      ]
+    },
+    {
+      "id": "configmap-key-not-found",
+      "title": "ConfigMap key not found — приложение fail",
+      "category": "application",
+      "symptoms": "Pod в CreateContainerConfigError, или Pod стартует но fail: env var пустой, файл отсутствует. Events: 'couldn't find key XYZ in ConfigMap'.",
+      "causes": [
+        "Опечатка в configMapKeyRef.key",
+        "ConfigMap создан без этого ключа (data: пустой или другой)",
+        "ConfigMap обновили — старый ключ удалён",
+        "envFrom без prefix — переменные ENV с дефисом в ключе ConfigMap игнорируются",
+        "Case-sensitivity в имени ключа"
+      ],
+      "diagnosis": "kubectl get cm <name> -o yaml\nkubectl get cm <name> -o jsonpath='{.data}' | jq keys\nkubectl describe pod <pod>\nkubectl get pod <pod> -o jsonpath='{.spec.containers[*].env}' | jq",
+      "solutions": [
+        "Добавить недостающий key в ConfigMap: kubectl edit cm <name>",
+        "Использовать optional: true в configMapKeyRef если key опционален",
+        "Для invalid ENV-name keys использовать volume mount вместо env",
+        "Зафиксировать соглашение naming (только [A-Z][A-Z0-9_]*)"
+      ],
+      "relatedLessons": [
+        { "title": "ConfigMap consumption", "slug": "06-configmaps-secrets/02-configmap-consumption" }
+      ]
+    },
+    {
+      "id": "deployment-progress-deadline",
+      "title": "Deployment stuck — ProgressDeadlineExceeded",
+      "category": "application",
+      "symptoms": "kubectl rollout status deployment висит, потом 'error: deployment exceeded its progress deadline'. kubectl get deploy показывает READY: 2/5, не движется. Старый ReplicaSet остался scaled, новый — частично готов.",
+      "causes": [
+        "Новые Pods не становятся Ready: readiness probe fails, или crash",
+        "ImagePullBackOff на новых Pods",
+        "Quota / limit достигнут — новые Pods не schedule",
+        "maxSurge=0 + maxUnavailable=0 — невозможно сделать ни одного шага",
+        "progressDeadlineSeconds слишком короткий для медленного rollout",
+        "PDB запрещает evict старых Pods (minAvailable > replicas - 1)"
+      ],
+      "diagnosis": "kubectl rollout status deployment/<name>\nkubectl describe deployment <name>  # Conditions: ProgressDeadlineExceeded\nkubectl get rs -l app=<name>\nkubectl get pods -l app=<name>\nkubectl describe pod <new-pod>  # Why not Ready\nkubectl get events --sort-by='.lastTimestamp'\nkubectl get pdb",
+      "solutions": [
+        "Fix root cause в новых Pods: image, probes, config",
+        "kubectl rollout undo deployment/<name> — откат на предыдущий RS",
+        "Увеличить progressDeadlineSeconds в Deployment",
+        "Скорректировать maxSurge/maxUnavailable хотя бы одно ненулевое",
+        "Скорректировать PDB чтобы можно было evict",
+        "kubectl rollout pause, fix manually, kubectl rollout resume"
+      ],
+      "relatedLessons": [
+        { "title": "Rolling update mechanics", "slug": "16-deployment-strategies/01-rolling-update-mechanics" },
+        { "title": "Rollback and history", "slug": "16-deployment-strategies/02-rollback-and-history" }
+      ]
+    }
+  ]
+}

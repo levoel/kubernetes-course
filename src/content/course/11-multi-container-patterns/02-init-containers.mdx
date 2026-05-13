@@ -1,0 +1,219 @@
+---
+title: "Init containers: sequential setup до main"
+description: "Init containers как механизм sequential setup перед стартом main: wait for dependencies, migrations, config generation. Resource calculation как max(sum(init), sum(containers)), отсутствие probes, особенности retry"
+order: 2
+difficulty: "intermediate"
+estimatedTime: 20
+topics: ["init container", "sequential", "wait for dependency", "resource requests", "Pod lifecycle"]
+---
+
+# Init containers: sequential setup до main
+
+**Init container** — это специальный контейнер, который **должен завершиться успешно (exit 0) до старта main containers** Pod-а. Несколько init containers выполняются **последовательно** в порядке, в котором они объявлены в манифесте. Каждый следующий стартует только после успешного завершения предыдущего. Это идеальный механизм для setup-задач: дождаться зависимости, сгенерировать конфиг, накатить миграцию.
+
+---
+
+## Базовый пример
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: app-with-init
+spec:
+  initContainers:
+  - name: wait-for-db
+    image: busybox:1.36
+    command: ['sh', '-c', 'until nc -z postgres 5432; do echo waiting for db; sleep 2; done']
+  - name: run-migrations
+    image: myapp/migrations:v1
+    command: ['flyway', 'migrate']
+  containers:
+  - name: app
+    image: myapp:v1
+```
+
+Что происходит при старте Pod:
+
+1. kubelet стартует `wait-for-db`. Контейнер крутится в цикле, пингуя `postgres:5432` через netcat. Когда соединение установлено — `nc -z` exits 0, цикл `until` завершается, контейнер exits 0.
+2. kubelet стартует `run-migrations`. flyway применяет SQL миграции к базе. После успешного завершения exit 0.
+3. kubelet стартует main контейнер `app`. Только теперь app получает CPU.
+
+Если на любом шаге exit code не 0 — kubelet **перезапускает init container** согласно `restartPolicy` Pod (по умолчанию `Always`). Pod висит в фазе `Init:N/M` или `Init:Error`.
+
+---
+
+## 5 use cases для init containers
+
+<DiagramContainer title="Когда init container — правильный выбор" color="emerald">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Wait for dependency" tooltip="Самый частый use case. App не должен запускаться, пока недоступна БД, message broker или внешний сервис. Init container крутится в цикле until ... do sleep ..., main не стартует пока init exits 0.">
+        until nc -z db 5432
+      </DataBox>
+      <DataBox label="Generate config" tooltip="Init container генерирует config-файл (например, из шаблона + env vars, или скачивает с Vault), кладёт в emptyDir, main mount-ит ту же emptyDir и читает готовый конфиг. Полезно когда main image — vendor binary без templating логики.">
+        config из шаблона
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="Initialize volume" tooltip="Init готовит содержимое PV/emptyDir перед стартом main: разархивирует начальный dataset, клонирует git repo, делает chmod/chown. Главное — main стартует с уже наполненным volume.">
+        populate emptyDir/PV
+      </DataBox>
+      <DataBox label="Run migrations" tooltip="DB schema migrations (flyway, liquibase, knex) запускаются как init container перед запуском app. Если миграция failed — Pod в Init:Error, app не получит трафик. Без него возможен race: rolling update создаёт новый Pod с новой схемой, но миграция не запустилась — app crashes.">
+        flyway migrate
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="Pull secrets" tooltip="Init container аутентифицируется в Vault/AWS Secrets Manager/Azure Key Vault, фетчит секреты, складывает в emptyDir (tmpfs). Main контейнер mount-ит emptyDir и читает секреты. Это паттерн для секретов, которые не хочется класть в kube Secret (требуется ротация, audit). Vault Agent Injector работает по этой схеме.">
+        Vault → emptyDir tmpfs
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## Sequential execution: ordering и failures
+
+Init containers выполняются **строго последовательно** в порядке объявления. Это критически важно:
+
+```yaml
+spec:
+  initContainers:
+  - name: step-1            # стартует первым
+    image: busybox
+    command: ['echo', 'one']
+  - name: step-2            # стартует только после step-1 exit 0
+    image: busybox
+    command: ['echo', 'two']
+  - name: step-3            # стартует только после step-2 exit 0
+    image: busybox
+    command: ['echo', 'three']
+```
+
+Если **step-2** падает с ошибкой:
+
+- step-3 **не стартует**;
+- Pod в фазе `Init:Error` или `Init:CrashLoopBackOff`;
+- kubelet перезапускает только **step-2**, не весь Pod;
+- step-1 повторно не выполняется (он уже Completed).
+
+<Callout type="warning">
+Init containers **не выполняются параллельно**. Если у вас 5 независимых setup-шагов, каждый по 30 секунд — total startup будет 5*30 = 150 секунд, не 30. На CKAD это влияет на ResourceQuota и timeouts: если у Pod startup grace period 60 секунд, а суммарное init время 150 — Pod не успеет встать.
+</Callout>
+
+---
+
+## Killer момент: resource calculation для Pod
+
+Init containers и main containers имеют **разные модели расчёта эффективных ресурсов** для scheduling. Поскольку init containers выполняются по очереди, в каждый момент времени запущен только один из них. Поэтому scheduler берёт **максимум по init containers**, а не сумму.
+
+**Effective Pod request** для каждого resource (CPU, memory) считается как:
+
+```
+effective = max(
+  max(initContainer_i.request),    // максимум по init containers
+  sum(container_j.request)         // сумма по main containers (они работают параллельно)
+)
+```
+
+<DiagramContainer title="Effective Pod request: пример" color="amber">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="initContainer A" tooltip="Один init контейнер: requests memory 200Mi. Выполняется первым, потом завершается.">
+        memory: 200Mi
+      </DataBox>
+      <DataBox label="initContainer B" tooltip="Второй init контейнер: requests memory 500Mi. Выполняется после A, в момент его работы A уже завершён — память освобождена.">
+        memory: 500Mi
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="container app" tooltip="Main контейнер: requests memory 300Mi. Работает параллельно с другими main.">
+        memory: 300Mi
+      </DataBox>
+      <DataBox label="container sidecar" tooltip="Sidecar main контейнер: requests memory 150Mi. Работает параллельно с app.">
+        memory: 150Mi
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="effective request" tooltip="max(max(200,500), sum(300,150)) = max(500, 450) = 500Mi. Scheduler резервирует 500Mi памяти на Node. Если бы init суммировались: 200+500+300+150 = 1150Mi — было бы overcommit. Поскольку init sequential — Pod в любой момент использует не более max.">
+        max(500, 450) = 500Mi
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+<Callout type="tip">
+Это формула важна для capacity planning. На CKAD вопрос может быть: «у Pod 2 init container на 1Gi памяти каждый и 2 main по 500Mi. Сколько резервирует scheduler?» — Ответ: `max(max(1Gi, 1Gi), 500Mi+500Mi) = max(1Gi, 1Gi) = 1Gi`. Для native sidecar (initContainer с `restartPolicy: Always`, GA v1.33) правило другое — sidecar считается «всегда работающим», его resource добавляются к main части.
+</Callout>
+
+---
+
+## Probes: init containers их НЕ имеют
+
+Init containers **не могут использовать probes** (`livenessProbe`, `readinessProbe`, `startupProbe`). Это by design:
+
+- init container — это короткоживущий процесс, который должен **просто завершиться** с exit 0;
+- если init упадёт — kubelet рестартанёт его по `restartPolicy`;
+- нет понятия «init container Ready», есть только «exited 0 или нет».
+
+Если ваш init container — это long-running процесс, который не завершается (например, веб-сервер), вы делаете что-то не то. Это либо main container, либо native sidecar (init container с `restartPolicy: Always`, GA v1.33).
+
+---
+
+## Логи init containers
+
+Логи init containers видны через специальный флаг `-c`:
+
+```bash
+# Логи всех контейнеров Pod (только main по умолчанию)
+kubectl logs my-pod
+
+# Логи конкретного контейнера, включая init
+kubectl logs my-pod -c wait-for-db
+kubectl logs my-pod -c run-migrations
+
+# Список контейнеров в Pod (с типом)
+kubectl get pod my-pod -o jsonpath='{.spec.initContainers[*].name}'
+kubectl describe pod my-pod | grep -A2 'Init Containers'
+```
+
+После того как init container завершился, его логи **доступны до удаления Pod** через `kubectl logs -c <name>`. Это критично для отладки: если миграция failed — вы хотите видеть её output до того, как Pod пересоздан.
+
+---
+
+## Init containers vs sidecar
+
+| Свойство | Init container | Native sidecar (GA v1.33) |
+|---|---|---|
+| Где объявляется | `spec.initContainers` | `spec.initContainers` |
+| `restartPolicy` контейнера | не указан (default) | `Always` |
+| Когда стартует | sequential до main | до main, не блокирует |
+| Когда завершается | сам, exit 0 | вместе с main containers |
+| Probes | нет | да |
+| Resource в расчёте | max по init | sum (как main) |
+
+Один и тот же манифест `initContainers` может содержать оба типа — обычные init без `restartPolicy` и sidecars с `restartPolicy: Always`. kubelet разруливает по полю `restartPolicy`.
+
+---
+
+<KnowledgeCheck
+  question="Pod имеет 3 init containers по 500Mi памяти каждый и 2 main containers по 200Mi. Сколько памяти резервирует scheduler?"
+  answer="500Mi. Effective Pod request для memory = max(max(initContainers), sum(containers)) = max(max(500,500,500), 200+200) = max(500, 400) = 500Mi. Init containers sequential — в любой момент работает один. Main containers параллельно — их requests суммируются."
+/>
+
+<KnowledgeCheck
+  question="Init container exit 1. Что делает kubelet?"
+  answer="Перезапускает только этот init container (не Pod целиком и не предыдущие, уже завершившиеся init containers) согласно restartPolicy Pod (по умолчанию Always). Pod висит в фазе Init:Error, при повторных падениях — Init:CrashLoopBackOff с экспоненциальной задержкой. Следующий init container в очереди не стартует. Main containers не стартуют."
+/>
+
+<KnowledgeCheck
+  question="Можно ли указать livenessProbe для init container?"
+  answer="Нет. Init containers не поддерживают probes (liveness, readiness, startup). Они должны просто завершиться с exit 0 — нет понятия Ready. Если ваш init container — это long-running процесс, вы используете wrong tool. Long-running процесс рядом с main — это native sidecar (init container с restartPolicy: Always, GA v1.33, и у такого probes уже можно)."
+/>
+
+<KnowledgeCheck
+  question="Где посмотреть логи failed init container?"
+  answer="kubectl logs <pod> -c <init-container-name>. Без флага -c kubectl показывает логи main containers (или просит уточнить, какой). Логи init container хранятся пока существует Pod — после удаления Pod они пропадают. Это причина использовать persistent logging (Loki, ELK) для production: чтобы отладить миграцию, которая failed и Pod был удалён, нужны логи в центральном хранилище."
+/>

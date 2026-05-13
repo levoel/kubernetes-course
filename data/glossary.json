@@ -1,0 +1,781 @@
+{
+  "categories": [
+    {
+      "id": "core-concepts",
+      "name": "Основные концепции",
+      "terms": [
+        {
+          "term": "Pod",
+          "termEn": "Pod",
+          "definition": "Наименьшая deployable unit в Kubernetes. Группа из одного или нескольких контейнеров, разделяющих linux namespaces (network, IPC, опционально PID) и volumes. Schedule together на один node, имеют общий Pod IP, выдаваемый CNI plugin. Контейнеры внутри Pod общаются через localhost. Жизненный цикл: Pending → Running → Succeeded/Failed. Pods считаются ephemeral — при перезапуске получают новый IP. В v1.35 поддерживается native sidecar (restartPolicy=Always на init containers). Pod описывает желаемое состояние через spec, а status отражает текущее. Прямое создание Pod в продакшене — антипаттерн: используют контроллеры (Deployment, Job, StatefulSet).",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: nginx\n  labels:\n    app: web\nspec:\n  containers:\n  - name: nginx\n    image: nginx:1.27\n    ports:\n    - containerPort: 80",
+          "relatedLessons": [
+            { "title": "Pod anatomy", "slug": "04-pods-images/01-pod-anatomy" },
+            { "title": "Pod lifecycle", "slug": "04-pods-images/02-pod-lifecycle" }
+          ]
+        },
+        {
+          "term": "Container",
+          "termEn": "Container",
+          "definition": "Изолированный процесс, запущенный из container image через container runtime (containerd, CRI-O). В Kubernetes контейнер всегда живёт внутри Pod. Container получает свой mount/UTS/PID namespace, но network и IPC разделяются с другими контейнерами в Pod. Имеет resources (requests/limits), securityContext, env, volumeMounts, probes. Типы: app container, init container (запускается до основных, должен завершиться успешно), sidecar (с v1.29 — init container с restartPolicy=Always). Container restartPolicy наследуется от Pod (Always/OnFailure/Never). Lifecycle hooks: postStart и preStop позволяют выполнить действия при старте и graceful shutdown.",
+          "example": "containers:\n- name: app\n  image: myapp:v1.2.3\n  imagePullPolicy: IfNotPresent\n  resources:\n    requests: { cpu: 100m, memory: 128Mi }\n    limits: { cpu: 500m, memory: 256Mi }\n  ports:\n  - containerPort: 8080",
+          "relatedLessons": [
+            { "title": "Pod anatomy", "slug": "04-pods-images/01-pod-anatomy" },
+            { "title": "Dockerfile and images", "slug": "04-pods-images/04-dockerfile-images" }
+          ]
+        },
+        {
+          "term": "Node",
+          "termEn": "Node (Worker Node)",
+          "definition": "Физическая или виртуальная машина, входящая в кластер Kubernetes и запускающая Pods. На каждом node работают: kubelet (агент, общающийся с control plane), kube-proxy (правила Service), container runtime (containerd/CRI-O). Node имеет статусы: Ready, NotReady, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable. Capacity описывает физические ресурсы (cpu, memory, ephemeral-storage, pods), Allocatable — доступное для Pods после вычета system-reserved и kube-reserved. Node может иметь labels (для nodeSelector/affinity) и taints (для отталкивания Pods без toleration). Cordon делает node unschedulable, drain эвакуирует Pods.",
+          "example": "kubectl get nodes -o wide\nkubectl describe node worker-1\nkubectl label node worker-1 disktype=ssd\nkubectl taint node worker-1 gpu=true:NoSchedule\nkubectl cordon worker-1\nkubectl drain worker-1 --ignore-daemonsets",
+          "relatedLessons": [
+            { "title": "Cluster overview", "slug": "02-architecture/01-cluster-overview" },
+            { "title": "kubelet and kube-proxy", "slug": "02-architecture/06-kubelet-kube-proxy" }
+          ]
+        },
+        {
+          "term": "Cluster",
+          "termEn": "Kubernetes Cluster",
+          "definition": "Совокупность control plane components и worker nodes, объединённых в единое целое. Control plane (kube-apiserver, etcd, scheduler, controller-manager, cloud-controller-manager) отвечает за глобальные решения и реакцию на события. Worker nodes запускают рабочую нагрузку. Cluster имеет единое API через kube-apiserver, единое хранилище состояния в etcd, единое DNS пространство через CoreDNS. Версия кластера определяется версией control plane; разница с kubelet до 3 minor versions (skew policy). Production clusters обычно имеют HA control plane (3+ узла, multi-master), etcd quorum, multiple AZ.",
+          "example": "kubectl cluster-info\nkubectl version\nkubectl get componentstatuses\nkubectl get nodes\nkubectl get --raw /healthz",
+          "relatedLessons": [
+            { "title": "What is Kubernetes", "slug": "01-kubernetes-landscape/01-what-is-kubernetes" },
+            { "title": "Cluster overview", "slug": "02-architecture/01-cluster-overview" }
+          ]
+        },
+        {
+          "term": "Namespace",
+          "termEn": "Namespace",
+          "definition": "Логическое разделение ресурсов внутри одного кластера. Используется для multi-tenancy, изоляции окружений (dev/stage/prod), применения RBAC и ResourceQuota. Built-in namespaces: default, kube-system (системные компоненты), kube-public (читаемые всеми), kube-node-lease (heartbeat). Namespace scope: большинство ресурсов (Pod, Service, ConfigMap, Deployment) — namespaced; некоторые (Node, PersistentVolume, ClusterRole, StorageClass) — cluster-scoped. DNS внутри namespace: short name, между namespaces: service.namespace.svc.cluster.local. NetworkPolicy и ResourceQuota применяются на уровне namespace. При удалении namespace удаляются все namespaced ресурсы.",
+          "example": "kubectl create namespace dev\nkubectl get all -n dev\nkubectl config set-context --current --namespace=dev\nkubectl api-resources --namespaced=true | head\n# Cross-namespace DNS\ncurl http://api.backend.svc.cluster.local",
+          "relatedLessons": [
+            { "title": "Contexts and namespaces", "slug": "03-kubectl-api/03-contexts-namespaces" }
+          ]
+        },
+        {
+          "term": "ReplicaSet",
+          "termEn": "ReplicaSet",
+          "definition": "Контроллер, обеспечивающий что заданное количество Pod replicas постоянно работает. Selector (matchLabels/matchExpressions) определяет, какие Pods принадлежат ReplicaSet. Если Pod удалён или crash — ReplicaSet создаёт новый. Если Pods больше нужного — удаляет лишние. Напрямую ReplicaSet практически не создают: используют Deployment, который управляет ReplicaSets для rollout. При rolling update Deployment создаёт новый RS и постепенно скейлит вверх, старый — вниз. ReplicaSet identifies Pods по labels — adopt orphan Pods, matching selector. История версий хранится через старые RS (revisionHistoryLimit).",
+          "example": "apiVersion: apps/v1\nkind: ReplicaSet\nmetadata:\n  name: frontend\nspec:\n  replicas: 3\n  selector:\n    matchLabels: { app: frontend }\n  template:\n    metadata:\n      labels: { app: frontend }\n    spec:\n      containers:\n      - name: nginx\n        image: nginx:1.27",
+          "relatedLessons": [
+            { "title": "ReplicaSet", "slug": "05-workloads/01-replicaset" }
+          ]
+        },
+        {
+          "term": "Deployment",
+          "termEn": "Deployment",
+          "definition": "Высокоуровневый контроллер для stateless приложений. Управляет ReplicaSets, реализуя declarative rollouts. Стратегии: RollingUpdate (default, поэтапно заменяет старые Pods новыми, controlled by maxSurge/maxUnavailable) и Recreate (убивает все старые, потом создаёт новые — downtime). Поддерживает rollback на предыдущую revision (kubectl rollout undo). История: revisionHistoryLimit (default 10). Status: progressing, available, failure. progressDeadlineSeconds — таймаут для rollout. Deployment не подходит для stateful workloads (используй StatefulSet) и не гарантирует unique pod identity. Триггер нового rollout: изменение Pod template (image, env, resources), не — изменение replicas.",
+          "example": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 3\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 1\n      maxUnavailable: 0\n  selector:\n    matchLabels: { app: web }\n  template:\n    metadata:\n      labels: { app: web }\n    spec:\n      containers:\n      - name: app\n        image: nginx:1.27",
+          "relatedLessons": [
+            { "title": "Deployment", "slug": "05-workloads/02-deployment" },
+            { "title": "Rolling update mechanics", "slug": "16-deployment-strategies/01-rolling-update-mechanics" }
+          ]
+        },
+        {
+          "term": "DaemonSet",
+          "termEn": "DaemonSet",
+          "definition": "Контроллер, гарантирующий что Pod запущен на каждом (или подходящем по nodeSelector/affinity) Node. Используется для node-level агентов: log collectors (Fluent Bit, Vector), monitoring (node-exporter), CNI plugins (Calico, Cilium), storage drivers (CSI). При добавлении нового node — Pod автоматически создаётся. Tolerations часто включают node-role.kubernetes.io/control-plane:NoSchedule для запуска на master nodes. Update strategies: RollingUpdate (default) и OnDelete. DaemonSet не учитывает replicas — количество определяется числом подходящих nodes.",
+          "example": "apiVersion: apps/v1\nkind: DaemonSet\nmetadata:\n  name: fluent-bit\nspec:\n  selector:\n    matchLabels: { app: fluent-bit }\n  template:\n    metadata:\n      labels: { app: fluent-bit }\n    spec:\n      tolerations:\n      - operator: Exists\n      containers:\n      - name: fluent-bit\n        image: fluent/fluent-bit:3.0",
+          "relatedLessons": [
+            { "title": "DaemonSet", "slug": "05-workloads/03-daemonset" }
+          ]
+        },
+        {
+          "term": "Job",
+          "termEn": "Job",
+          "definition": "Контроллер для batch-задач: создаёт один или несколько Pods и ждёт их успешного завершения. Параметры: completions (сколько Pods должно успешно завершиться), parallelism (сколько работают одновременно), backoffLimit (число retry при failure), activeDeadlineSeconds (таймаут), ttlSecondsAfterFinished (auto-cleanup после завершения). Patterns: non-parallel (1 Pod), fixed completion count, work queue (parallelism>1, completions не задан). restartPolicy для Pod в Job: OnFailure или Never. Indexed Job (completionMode: Indexed) — каждый Pod получает уникальный JOB_COMPLETION_INDEX через env/annotation.",
+          "example": "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: data-migration\nspec:\n  completions: 5\n  parallelism: 2\n  backoffLimit: 4\n  ttlSecondsAfterFinished: 100\n  template:\n    spec:\n      restartPolicy: OnFailure\n      containers:\n      - name: migrate\n        image: migrate:v1\n        command: ['./run.sh']",
+          "relatedLessons": [
+            { "title": "Jobs and CronJobs", "slug": "05-workloads/04-jobs-cronjobs" }
+          ]
+        },
+        {
+          "term": "CronJob",
+          "termEn": "CronJob",
+          "definition": "Контроллер для периодических задач — создаёт Jobs по расписанию (cron syntax). Поля: schedule (например '0 2 * * *'), jobTemplate (spec Job), concurrencyPolicy (Allow/Forbid/Replace), startingDeadlineSeconds (если Job не стартанул в окно — пропустить), successfulJobsHistoryLimit/failedJobsHistoryLimit (хранение завершённых Jobs), suspend (приостановить). Timezone начиная с v1.27 поддерживается через timeZone field (IANA name). Каждый запуск создаёт Job, который создаёт Pod(s). Проблемы: missed schedules (DST, paused cluster), overlapping runs (используй Forbid).",
+          "example": "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: backup\nspec:\n  schedule: '0 3 * * *'\n  timeZone: 'Europe/Moscow'\n  concurrencyPolicy: Forbid\n  successfulJobsHistoryLimit: 3\n  jobTemplate:\n    spec:\n      template:\n        spec:\n          restartPolicy: OnFailure\n          containers:\n          - name: backup\n            image: backup-tool:v2",
+          "relatedLessons": [
+            { "title": "Jobs and CronJobs", "slug": "05-workloads/04-jobs-cronjobs" }
+          ]
+        },
+        {
+          "term": "StatefulSet",
+          "termEn": "StatefulSet",
+          "definition": "Контроллер для stateful приложений: databases, message brokers. В отличие от Deployment предоставляет: stable network identity (Pod name: <sts>-0, <sts>-1...), stable storage (PVC per Pod через volumeClaimTemplates), ordered deployment/scaling (0,1,2...), ordered rolling updates (от высшего индекса к 0). Headless Service (clusterIP: None) обязателен для DNS — каждый Pod получает <pod>.<svc>.<ns>.svc.cluster.local. Update strategies: RollingUpdate (default, с partition для canary) и OnDelete. При удалении StatefulSet PVC по умолчанию НЕ удаляются (защита данных). podManagementPolicy: OrderedReady (default) или Parallel.",
+          "example": "apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: postgres\nspec:\n  serviceName: postgres\n  replicas: 3\n  selector:\n    matchLabels: { app: postgres }\n  template:\n    metadata:\n      labels: { app: postgres }\n    spec:\n      containers:\n      - name: postgres\n        image: postgres:16\n        volumeMounts:\n        - name: data\n          mountPath: /var/lib/postgresql/data\n  volumeClaimTemplates:\n  - metadata: { name: data }\n    spec:\n      accessModes: [ReadWriteOnce]\n      resources: { requests: { storage: 10Gi } }",
+          "relatedLessons": [
+            { "title": "StatefulSet", "slug": "05-workloads/05-statefulset" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "control-plane",
+      "name": "Control plane",
+      "terms": [
+        {
+          "term": "kube-apiserver",
+          "termEn": "kube-apiserver",
+          "definition": "Центральный компонент control plane — REST API gateway для всего кластера. Принимает запросы (kubectl, controllers, kubelet), проходящие три фазы: authentication (кто), authorization (можно ли — RBAC), admission control (валидация и mutation через MutatingAdmissionWebhook/ValidatingAdmissionWebhook/Policy). Validates objects, сохраняет в etcd, обслуживает watch streams для контроллеров. Stateless, может быть scaled horizontally (HA через несколько replicas за LB). Версионирование API: stable (v1), beta, alpha. Все остальные компоненты (scheduler, controllers, kubelet) общаются ТОЛЬКО через API server.",
+          "example": "kubectl get --raw /api/v1/namespaces/default/pods\nkubectl get --raw /healthz\nkubectl get --raw /metrics | head\nkubectl auth can-i create pods --as=jane\nkubectl explain pod.spec.containers",
+          "relatedLessons": [
+            { "title": "kube-apiserver", "slug": "02-architecture/02-kube-apiserver" }
+          ]
+        },
+        {
+          "term": "etcd",
+          "termEn": "etcd",
+          "definition": "Distributed key-value store на основе Raft consensus — единственный источник истины (source of truth) о состоянии кластера. Хранит всё: Pods, ConfigMaps, Secrets, Services, события. Только kube-apiserver обращается к etcd напрямую. Production setup: 3 или 5 nodes (нечётное для quorum). Производительность критична — нужен SSD и низкий latency. Регулярные backup (etcdctl snapshot save) обязательны. Шифрование at-rest через EncryptionConfiguration. При потере quorum кластер read-only (kube-apiserver не может писать). Размер etcd ~ 2GB, увеличение через --quota-backend-bytes.",
+          "example": "# На control-plane node\nETCDCTL_API=3 etcdctl \\\n  --endpoints=https://127.0.0.1:2379 \\\n  --cacert=/etc/kubernetes/pki/etcd/ca.crt \\\n  --cert=/etc/kubernetes/pki/etcd/server.crt \\\n  --key=/etc/kubernetes/pki/etcd/server.key \\\n  snapshot save /backup/etcd-$(date +%F).db",
+          "relatedLessons": [
+            { "title": "etcd", "slug": "02-architecture/03-etcd" }
+          ]
+        },
+        {
+          "term": "kube-scheduler",
+          "termEn": "kube-scheduler",
+          "definition": "Компонент control plane, выбирающий node для Pod, у которого spec.nodeName пустой. Алгоритм две фазы: filtering (отсеивает nodes, не подходящие — недостаточно ресурсов, taint без toleration, nodeSelector mismatch) и scoring (ранжирует подходящие — least requested, balanced allocation, image locality, affinity). Pod attributes, влияющие на scheduling: resources.requests, nodeSelector, affinity/anti-affinity, tolerations, topologySpreadConstraints, priorityClassName. После выбора kube-scheduler устанавливает spec.nodeName, и kubelet на этом node замечает и запускает Pod. Кастомизация через scheduling profiles, scheduler extenders или собственный scheduler.",
+          "example": "kubectl get events --field-selector reason=Scheduled\nkubectl describe pod my-pod | grep -A5 Events\n# Spec влияющий на scheduling:\nspec:\n  nodeSelector:\n    disktype: ssd\n  tolerations:\n  - key: dedicated\n    operator: Equal\n    value: gpu",
+          "relatedLessons": [
+            { "title": "Scheduler", "slug": "02-architecture/04-scheduler" }
+          ]
+        },
+        {
+          "term": "kube-controller-manager",
+          "termEn": "kube-controller-manager",
+          "definition": "Бинарь, объединяющий многие core controllers в одном процессе: Deployment controller, ReplicaSet controller, Node controller (мониторит health nodes), Endpoint controller, ServiceAccount controller, Job controller, CronJob controller, и другие. Каждый controller — это reconciliation loop: смотрит desired state (от API server через watch) и текущее состояние, выполняет действия для совпадения. Leader election (через Lease) гарантирует, что только один экземпляр активен. Failure controller-manager не убивает уже работающие Pods, но новые объекты не будут обработаны.",
+          "example": "kubectl get pods -n kube-system | grep controller-manager\nkubectl get lease -n kube-system kube-controller-manager\nkubectl logs -n kube-system kube-controller-manager-master-1",
+          "relatedLessons": [
+            { "title": "Controllers", "slug": "02-architecture/05-controllers" }
+          ]
+        },
+        {
+          "term": "cloud-controller-manager",
+          "termEn": "cloud-controller-manager",
+          "definition": "Компонент control plane для интеграции с cloud provider (AWS, GCP, Azure). Содержит controllers: Node controller (проверяет, существует ли VM в облаке), Route controller (настраивает сетевые маршруты), Service controller (создаёт cloud LoadBalancer для type: LoadBalancer). Отделён от kube-controller-manager, чтобы декомплексить обновления cloud-specific логики. На bare-metal / on-prem кластерах не используется (или используется minimal version). Каждый облачный провайдер поставляет свой CCM (например, aws-cloud-controller-manager). Включается флагом --cloud-provider=external на kubelet, чтобы он не делал cloud calls.",
+          "example": "kubectl get pods -n kube-system | grep cloud-controller\n# Service с type: LoadBalancer → CCM создаст AWS NLB/ALB\napiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  annotations:\n    service.beta.kubernetes.io/aws-load-balancer-type: nlb\nspec:\n  type: LoadBalancer\n  selector: { app: web }\n  ports: [{ port: 80, targetPort: 8080 }]",
+          "relatedLessons": [
+            { "title": "Cluster overview", "slug": "02-architecture/01-cluster-overview" }
+          ]
+        },
+        {
+          "term": "kubelet",
+          "termEn": "kubelet",
+          "definition": "Primary node agent, запускается на каждом node. Регистрирует node в кластере, watch'ит API server на предмет Pods, назначенных через spec.nodeName, и запускает контейнеры через CRI (Container Runtime Interface). Отвечает за: pulling images, создание/удаление контейнеров, mount volumes (CSI), запуск probes (liveness/readiness/startup), reporting node и pod status. Конфиг: /var/lib/kubelet/config.yaml (KubeletConfiguration). Запускает static pods из --pod-manifest-path (обычно /etc/kubernetes/manifests). Eviction policies — освобождает место при disk/memory pressure. Если kubelet umer — node переходит в NotReady через nodeMonitorGracePeriod (default 40s).",
+          "example": "# На node\nsystemctl status kubelet\njournalctl -u kubelet -f\ncat /var/lib/kubelet/config.yaml\nls /etc/kubernetes/manifests/\n# С control plane\nkubectl describe node worker-1\nkubectl get node worker-1 -o yaml | grep -A20 status",
+          "relatedLessons": [
+            { "title": "kubelet and kube-proxy", "slug": "02-architecture/06-kubelet-kube-proxy" }
+          ]
+        },
+        {
+          "term": "kube-proxy",
+          "termEn": "kube-proxy",
+          "definition": "Network agent на каждом node, реализующий Services через настройку правил на host network stack. Modes: iptables (default, NAT rules), ipvs (более производительный для большого числа Services), nftables (новее, beta/GA в недавних версиях). Когда создаётся Service, kube-proxy watches Endpoints/EndpointSlices и обновляет правила: VIP (ClusterIP) → набор Pod IP с load balancing. Для NodePort — открывает порт на node и форвардит. kube-proxy не handles Pod-to-Pod traffic (это CNI). При замене kube-proxy на eBPF-based (Cilium) — модернизация data path. В v1.35 nftables mode стабилизируется.",
+          "example": "kubectl get pods -n kube-system -l k8s-app=kube-proxy\nkubectl logs -n kube-system kube-proxy-xxxxx\n# На node\niptables-save | grep KUBE-SVC\nipvsadm -L -n  # если ipvs mode",
+          "relatedLessons": [
+            { "title": "kubelet and kube-proxy", "slug": "02-architecture/06-kubelet-kube-proxy" },
+            { "title": "kube-proxy modes", "slug": "08-services-networking/03-kube-proxy-modes" }
+          ]
+        },
+        {
+          "term": "CRI",
+          "termEn": "Container Runtime Interface",
+          "definition": "gRPC-based интерфейс между kubelet и container runtime. Позволяет kubelet работать с любым CRI-compatible runtime: containerd (default в большинстве кластеров с 2022), CRI-O (RedHat/OKD), Docker Engine больше не поддерживается напрямую с v1.24 (dockershim удалён). Runtime отвечает за: pulling images, lifecycle контейнеров (run/stop/remove), управление образами, mount volumes на уровне runtime. Под капотом runtime использует low-level OCI runtime (runc, crun, kata). На каждом node — /var/run/containerd/containerd.sock или /var/run/crio/crio.sock. Утилита crictl — CRI-аналог docker CLI для диагностики на node.",
+          "example": "# На node\ncrictl ps\ncrictl images\ncrictl logs <container-id>\ncrictl inspect <container-id>\ncat /etc/crictl.yaml\n# Узнать runtime\nkubectl get node -o wide  # колонка CONTAINER-RUNTIME",
+          "relatedLessons": [
+            { "title": "kubelet and kube-proxy", "slug": "02-architecture/06-kubelet-kube-proxy" },
+            { "title": "Image pull policy", "slug": "04-pods-images/05-image-pull" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "networking",
+      "name": "Сеть",
+      "terms": [
+        {
+          "term": "Service",
+          "termEn": "Service",
+          "definition": "Абстракция, обеспечивающая стабильный endpoint (DNS-имя и VIP) для группы Pods. Pods ephemeral — их IP меняются; Service решает это через selector (labels → выбор Pods) и автоматическое обновление Endpoints/EndpointSlices. Types: ClusterIP (default, внутренний VIP), NodePort (открывает порт на всех nodes), LoadBalancer (создаёт cloud LB), ExternalName (CNAME DNS). Service получает DNS-имя <name>.<namespace>.svc.cluster.local. Реализуется kube-proxy через iptables/ipvs/nftables правила на каждом node. Для headless service (clusterIP: None) DNS возвращает напрямую Pod IPs.",
+          "example": "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  selector:\n    app: web\n  ports:\n  - port: 80\n    targetPort: 8080\n    protocol: TCP\n# Внутри кластера\ncurl http://web.default.svc.cluster.local",
+          "relatedLessons": [
+            { "title": "Service types", "slug": "08-services-networking/02-service-types" },
+            { "title": "Service discovery patterns", "slug": "08-services-networking/05-service-discovery-patterns" }
+          ]
+        },
+        {
+          "term": "ClusterIP",
+          "termEn": "ClusterIP Service",
+          "definition": "Default тип Service. Выделяет VIP из service CIDR (например 10.96.0.0/12), доступный только внутри кластера. Все запросы на VIP:port балансируются между Pod replicas по selector. Не доступен извне без Ingress или port-forward. Используется для внутрикластерного service-to-service communication. Если clusterIP: None — headless service: kube-proxy не создаёт правила, DNS возвращает A-records напрямую на Pod IPs (используется в StatefulSet для stable identity, или для service mesh).",
+          "example": "apiVersion: v1\nkind: Service\nmetadata:\n  name: backend\nspec:\n  type: ClusterIP\n  selector: { app: backend }\n  ports:\n  - port: 8080\n    targetPort: 8080\n# Проверка\nkubectl run -it --rm test --image=curlimages/curl -- sh\n# curl http://backend:8080",
+          "relatedLessons": [
+            { "title": "Service types", "slug": "08-services-networking/02-service-types" }
+          ]
+        },
+        {
+          "term": "NodePort",
+          "termEn": "NodePort Service",
+          "definition": "Service type, открывающий порт (default range 30000-32767) на ВСЕХ nodes кластера. Запрос на <any-node-ip>:nodePort → ClusterIP → Pod. Используется для внешнего доступа на bare-metal без LoadBalancer, для отладки, или за внешним L4 балансировщиком. Минусы: нестандартные порты, нужен LB перед всеми nodes для HA, неэффективная маршрутизация (request на node без Pod делает extra hop). externalTrafficPolicy: Cluster (default — все nodes, SNAT теряет client IP) или Local (только nodes с Pod, сохраняет client IP, но риск unbalanced load).",
+          "example": "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\nspec:\n  type: NodePort\n  selector: { app: web }\n  ports:\n  - port: 80\n    targetPort: 8080\n    nodePort: 30080\n  externalTrafficPolicy: Local\n# Доступ\ncurl http://<node-ip>:30080",
+          "relatedLessons": [
+            { "title": "Service types", "slug": "08-services-networking/02-service-types" }
+          ]
+        },
+        {
+          "term": "LoadBalancer",
+          "termEn": "LoadBalancer Service",
+          "definition": "Service type, создающий внешний load balancer через cloud provider (AWS NLB/ALB, GCP, Azure LB) или MetalLB на bare-metal. Под капотом extends NodePort: cloud LB форвардит traffic на NodePort всех nodes. Получает externalIP через cloud-controller-manager. Annotations настраивают cloud-specific: тип LB, SSL termination, health checks, target groups. loadBalancerSourceRanges — IP whitelist. На bare-metal без MetalLB type LoadBalancer остаётся Pending forever. Стоимость: каждый LB = отдельный cloud resource = $$$. Для HTTP/HTTPS — лучше Ingress (один LB на много services).",
+          "example": "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n  annotations:\n    service.beta.kubernetes.io/aws-load-balancer-type: nlb\n    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing\nspec:\n  type: LoadBalancer\n  loadBalancerSourceRanges:\n  - 203.0.113.0/24\n  selector: { app: web }\n  ports:\n  - port: 443\n    targetPort: 8443",
+          "relatedLessons": [
+            { "title": "Service types", "slug": "08-services-networking/02-service-types" }
+          ]
+        },
+        {
+          "term": "ExternalName",
+          "termEn": "ExternalName Service",
+          "definition": "Особый тип Service — CNAME DNS alias. Не имеет selector, не создаёт Endpoints. Поле externalName указывает на внешний DNS hostname. CoreDNS отдаёт CNAME при resolve <name>.<ns>.svc.cluster.local → externalName. Используется для абстрагирования внешних зависимостей: можно ссылаться на api.payment.svc.cluster.local, а под капотом — payments.example.com. При миграции внешнего сервиса внутрь кластера — поменять только Service, код приложения не трогать. Нет proxying или load balancing — kube-proxy не задействован.",
+          "example": "apiVersion: v1\nkind: Service\nmetadata:\n  name: payment-api\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: payments.example.com\n# Из Pod\nnslookup payment-api.default.svc.cluster.local\n# → CNAME payments.example.com → real IP",
+          "relatedLessons": [
+            { "title": "Service types", "slug": "08-services-networking/02-service-types" }
+          ]
+        },
+        {
+          "term": "Headless Service",
+          "termEn": "Headless Service",
+          "definition": "Service с clusterIP: None. Не получает VIP, kube-proxy не настраивает правила. CoreDNS вместо одного A-record на VIP возвращает A-records на каждый Pod в Endpoints. Используется для: stateful workloads (StatefulSet требует headless service в spec.serviceName), client-side load balancing, service mesh, peer discovery (Kafka, Cassandra, etcd). Selector работает как обычно — на основе labels формируются EndpointSlices. Для StatefulSet headless service даёт каждому Pod стабильный DNS: <pod>.<service>.<namespace>.svc.cluster.local.",
+          "example": "apiVersion: v1\nkind: Service\nmetadata:\n  name: kafka\nspec:\n  clusterIP: None\n  selector: { app: kafka }\n  ports:\n  - port: 9092\n# DNS\nnslookup kafka.default.svc.cluster.local\n# → возвращает IP всех Kafka pods\nnslookup kafka-0.kafka.default.svc.cluster.local",
+          "relatedLessons": [
+            { "title": "StatefulSet", "slug": "05-workloads/05-statefulset" },
+            { "title": "Service types", "slug": "08-services-networking/02-service-types" }
+          ]
+        },
+        {
+          "term": "EndpointSlices",
+          "termEn": "EndpointSlices",
+          "definition": "Сменили старые Endpoints (deprecated) — scalable модель хранения IP/port для Pods, выбранных Service selector. Один Service → несколько EndpointSlices (по умолчанию max 100 endpoints в slice). Это решает проблему: при изменении одного Pod не нужно переписывать гигантский Endpoints для big service. Каждый slice содержит endpoints (address, conditions: ready/serving/terminating, hostname, nodeName, zone). kube-proxy watch'ит EndpointSlices для построения правил. EndpointSlice controller автоматически создаёт slices когда Pod становится Ready (или passes readiness probe).",
+          "example": "kubectl get endpointslices\nkubectl get endpointslices -l kubernetes.io/service-name=web\nkubectl describe endpointslice web-abc12\n# Show conditions per endpoint\nkubectl get endpointslice web-abc12 -o jsonpath='{.endpoints[*].conditions}'",
+          "relatedLessons": [
+            { "title": "Endpoints and EndpointSlices", "slug": "08-services-networking/04-endpoints-endpointslices" }
+          ]
+        },
+        {
+          "term": "CNI",
+          "termEn": "Container Network Interface",
+          "definition": "Стандарт plugin для настройки сети контейнеров (CNCF). В Kubernetes CNI plugin вызывается kubelet при создании/удалении Pod через CRI. Plugin assigns IP из Pod CIDR, настраивает veth/bridge/tunnel, обеспечивает Pod-to-Pod connectivity. Популярные: Calico (BGP/IPIP/VXLAN, NetworkPolicy), Cilium (eBPF-based, observability, NetworkPolicy L7), Flannel (простой VXLAN), Weave Net, AWS VPC CNI. CNI config на node: /etc/cni/net.d/. Без CNI plugin Pods запускаются как NotReady с error 'NetworkPluginNotReady'. CNI отвечает за L3 связность; Service routing — это kube-proxy.",
+          "example": "ls /etc/cni/net.d/\ncat /etc/cni/net.d/10-calico.conflist\n# Установка Calico\nkubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.27.0/manifests/calico.yaml\n# Проверка\nkubectl get pods -n kube-system -l k8s-app=calico-node",
+          "relatedLessons": [
+            { "title": "Cluster networking model", "slug": "08-services-networking/01-cluster-networking-model" },
+            { "title": "CNI implementation", "slug": "10-network-policies/04-cni-implementation" }
+          ]
+        },
+        {
+          "term": "NetworkPolicy",
+          "termEn": "NetworkPolicy",
+          "definition": "Namespaced ресурс, определяющий разрешённый Ingress/Egress traffic на уровне Pods (firewall-as-code). По умолчанию в Kubernetes 'allow all' — все Pods могут говорить со всеми. NetworkPolicy с podSelector переключает указанные Pods в режим 'default deny' для указанных policyTypes (Ingress, Egress) и явно разрешает что-то. Поддерживается ТОЛЬКО если CNI это реализует (Calico, Cilium, Weave; default Flannel — нет). Правила: from/to с podSelector, namespaceSelector, ipBlock. Поддерживает порты и protocol. Не поддерживает L7 (HTTP path) — для этого нужен service mesh или L7 NetworkPolicy в Cilium.",
+          "example": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: api-allow\n  namespace: prod\nspec:\n  podSelector:\n    matchLabels: { app: api }\n  policyTypes: [Ingress, Egress]\n  ingress:\n  - from:\n    - podSelector:\n        matchLabels: { app: web }\n    ports:\n    - port: 8080\n  egress:\n  - to:\n    - podSelector:\n        matchLabels: { app: db }\n    ports:\n    - port: 5432",
+          "relatedLessons": [
+            { "title": "NetworkPolicy fundamentals", "slug": "10-network-policies/01-networkpolicy-fundamentals" },
+            { "title": "Ingress and egress rules", "slug": "10-network-policies/02-ingress-egress-rules" }
+          ]
+        },
+        {
+          "term": "Ingress",
+          "termEn": "Ingress",
+          "definition": "Объект API, описывающий L7 (HTTP/HTTPS) routing rules: host/path → backend Service. Реализуется Ingress Controller (NGINX, Traefik, HAProxy, AWS ALB, GCE), который наблюдает Ingress и Service и настраивает свой прокси/LB. Один LB на много Services вместо отдельного LoadBalancer на каждый. Возможности: virtual hosting (по Host header), path-based routing, TLS termination через Secret типа kubernetes.io/tls, rewrite/redirect через annotations (controller-specific). IngressClass указывает контроллер. С развитием Gateway API Ingress постепенно legacy для сложных сценариев, но остаётся стандартом для простых cases.",
+          "example": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: web\n  annotations:\n    nginx.ingress.kubernetes.io/rewrite-target: /\nspec:\n  ingressClassName: nginx\n  tls:\n  - hosts: [app.example.com]\n    secretName: tls-cert\n  rules:\n  - host: app.example.com\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n        backend:\n          service:\n            name: web\n            port: { number: 80 }",
+          "relatedLessons": [
+            { "title": "Ingress concept", "slug": "09-ingress-gateway/01-ingress-concept" },
+            { "title": "Ingress rules", "slug": "09-ingress-gateway/02-ingress-rules" }
+          ]
+        },
+        {
+          "term": "Gateway API",
+          "termEn": "Gateway API",
+          "definition": "Эволюция Ingress, GA с v1.33. Новая модель: GatewayClass (тип шлюза, аналог IngressClass), Gateway (instance — listener на port/protocol/TLS), HTTPRoute/GRPCRoute/TLSRoute/TCPRoute (правила маршрутизации). Решает проблемы Ingress: role-oriented design (cluster admin → app developer), expressive routing (header/query matching, weighted traffic для canary), protocol support (gRPC, TCP, UDP), portable (без annotations-zoo). Один Gateway может обслуживать несколько Routes из разных namespaces (с ReferenceGrant для cross-namespace). Реализуется через те же контроллеры (Envoy Gateway, Istio, Cilium, NGINX Gateway Fabric, GKE Gateway).",
+          "example": "apiVersion: gateway.networking.k8s.io/v1\nkind: HTTPRoute\nmetadata:\n  name: web\nspec:\n  parentRefs:\n  - name: external-gateway\n  hostnames: [app.example.com]\n  rules:\n  - matches:\n    - path: { type: PathPrefix, value: /api/v2 }\n    backendRefs:\n    - name: api-v2\n      port: 8080\n      weight: 90\n    - name: api-v1\n      port: 8080\n      weight: 10",
+          "relatedLessons": [
+            { "title": "Gateway API", "slug": "09-ingress-gateway/04-gateway-api" },
+            { "title": "Ingress vs Gateway", "slug": "09-ingress-gateway/05-ingress-vs-gateway" }
+          ]
+        },
+        {
+          "term": "CoreDNS",
+          "termEn": "CoreDNS",
+          "definition": "DNS server, deployed в kube-system namespace, обслуживающий имена внутри кластера. Pods получают /etc/resolv.conf с nameserver = ClusterIP сервиса kube-dns (обычно 10.96.0.10), search domains <ns>.svc.cluster.local svc.cluster.local cluster.local. Резолвит: <service>.<namespace>.svc.cluster.local → ClusterIP, headless service → multiple Pod IPs, <pod>.<service>.<ns>.svc.cluster.local для StatefulSet, ExternalName → CNAME. Конфиг в ConfigMap coredns в kube-system. Плагины: kubernetes, forward (upstream resolve), cache, prometheus (metrics). Проблемы DNS — частая причина flaky приложений (timeout, slow lookup): использовать ndots: 2, podDNSConfig.",
+          "example": "kubectl get pods -n kube-system -l k8s-app=kube-dns\nkubectl get cm coredns -n kube-system -o yaml\nkubectl run -it --rm dns --image=busybox -- sh\n# nslookup kubernetes\n# nslookup web.prod.svc.cluster.local\n# cat /etc/resolv.conf",
+          "relatedLessons": [
+            { "title": "Service discovery patterns", "slug": "08-services-networking/05-service-discovery-patterns" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "storage",
+      "name": "Storage",
+      "terms": [
+        {
+          "term": "Volume",
+          "termEn": "Volume",
+          "definition": "Способ предоставить контейнерам persistent или shared storage внутри Pod. В отличие от Docker volume — определяется в spec.volumes, монтируется в каждый контейнер через volumeMounts. Типы: ephemeral (emptyDir — живёт с Pod, hostPath — папка на node), projected (configMap, secret, downwardAPI, serviceAccountToken — собирает несколько источников в одну директорию), persistent (persistentVolumeClaim — связь с PV). CSI ephemeral volumes — драйвер создаёт volume inline в Pod spec. Lifetime: ephemeral — Pod lifetime; PVC — независимый от Pod.",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: vol-demo\nspec:\n  containers:\n  - name: app\n    image: nginx\n    volumeMounts:\n    - name: cache\n      mountPath: /cache\n    - name: config\n      mountPath: /etc/config\n  volumes:\n  - name: cache\n    emptyDir: {}\n  - name: config\n    configMap:\n      name: app-config",
+          "relatedLessons": [
+            { "title": "Volumes overview", "slug": "07-storage/01-volumes-overview" }
+          ]
+        },
+        {
+          "term": "emptyDir",
+          "termEn": "emptyDir Volume",
+          "definition": "Эпhemeral volume, создаваемый когда Pod assigned на node, и удаляемый когда Pod удалён (НЕ при container restart). Используется для: scratch space, shared filesystem между контейнерами в Pod (классический use-case sidecar), кэширования. Хранится на node disk (/var/lib/kubelet/pods/<pod-uid>/volumes/...), может быть на memory (medium: Memory — RAM tmpfs, считается против memory limit Pod). sizeLimit ограничивает размер; превышение → eviction Pod из-за DiskPressure или OOM.",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: shared-data\nspec:\n  containers:\n  - name: writer\n    image: busybox\n    command: ['sh', '-c', 'echo data > /shared/file; sleep 3600']\n    volumeMounts: [{ name: shared, mountPath: /shared }]\n  - name: reader\n    image: busybox\n    command: ['sh', '-c', 'cat /shared/file; sleep 3600']\n    volumeMounts: [{ name: shared, mountPath: /shared }]\n  volumes:\n  - name: shared\n    emptyDir:\n      medium: Memory\n      sizeLimit: 100Mi",
+          "relatedLessons": [
+            { "title": "Volumes overview", "slug": "07-storage/01-volumes-overview" }
+          ]
+        },
+        {
+          "term": "hostPath",
+          "termEn": "hostPath Volume",
+          "definition": "Монтирует файл или директорию с host (node) filesystem в Pod. Опасно: ломает изоляцию, привязывает Pod к конкретному node (state не переедет), даёт доступ к данным node (security risk). Use cases: node-level агенты (мониторинг — /proc, /sys, log collectors — /var/log/containers), CSI drivers, dev/test. type: DirectoryOrCreate, FileOrCreate, Directory, File, Socket, etc. Pod Security Standards Baseline/Restricted запрещают hostPath. Для обычных workloads — используй emptyDir, PVC, CSI ephemeral, projected — никогда hostPath.",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: log-reader\nspec:\n  containers:\n  - name: app\n    image: busybox\n    command: ['sh', '-c', 'tail -f /host-logs/syslog']\n    volumeMounts:\n    - name: logs\n      mountPath: /host-logs\n      readOnly: true\n  volumes:\n  - name: logs\n    hostPath:\n      path: /var/log\n      type: Directory",
+          "relatedLessons": [
+            { "title": "Volumes overview", "slug": "07-storage/01-volumes-overview" }
+          ]
+        },
+        {
+          "term": "PersistentVolume (PV)",
+          "termEn": "PersistentVolume",
+          "definition": "Cluster-scoped ресурс, представляющий физический storage (NFS share, EBS volume, Ceph RBD, vSphere disk). Создаётся cluster admin (static provisioning) или dynamically через StorageClass. Имеет: capacity, accessModes (RWO/ROX/RWX/RWOP), persistentVolumeReclaimPolicy (Retain/Delete; Recycle deprecated), storageClassName, volumeMode (Filesystem/Block), и driver-specific spec (nfs/csi/awsElasticBlockStore). Связывается с PVC через binding controller — match по storageClass, size, accessModes. Phases: Available → Bound → Released → Failed.",
+          "example": "apiVersion: v1\nkind: PersistentVolume\nmetadata:\n  name: nfs-pv-1\nspec:\n  capacity:\n    storage: 10Gi\n  accessModes: [ReadWriteMany]\n  persistentVolumeReclaimPolicy: Retain\n  storageClassName: nfs-manual\n  nfs:\n    server: nfs.internal\n    path: /exports/data",
+          "relatedLessons": [
+            { "title": "PV and PVC basics", "slug": "07-storage/02-pv-pvc-basics" }
+          ]
+        },
+        {
+          "term": "PersistentVolumeClaim (PVC)",
+          "termEn": "PersistentVolumeClaim",
+          "definition": "Namespaced request на storage, который потом монтируется в Pod. Указывает: storageClassName (если '' — static binding only; если nil — default StorageClass), accessModes, resources.requests.storage, optional volumeMode и selector. Binding controller matches PVC с PV: ищет available PV с подходящими параметрами или (если StorageClass) запускает provisioner для создания нового PV. PVC stays Bound while Pod использует его. Удаление PVC: если PV reclaimPolicy=Delete — PV и подложка удаляются; Retain — PV остаётся Released, требует manual cleanup.",
+          "example": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: data\nspec:\n  storageClassName: standard\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests:\n      storage: 5Gi\n---\napiVersion: v1\nkind: Pod\nmetadata: { name: app }\nspec:\n  containers:\n  - name: app\n    image: nginx\n    volumeMounts:\n    - name: data\n      mountPath: /data\n  volumes:\n  - name: data\n    persistentVolumeClaim:\n      claimName: data",
+          "relatedLessons": [
+            { "title": "PV and PVC basics", "slug": "07-storage/02-pv-pvc-basics" },
+            { "title": "PVC in pods", "slug": "07-storage/04-pvc-in-pods" }
+          ]
+        },
+        {
+          "term": "StorageClass",
+          "termEn": "StorageClass",
+          "definition": "Описывает 'класс' storage для dynamic provisioning. Когда PVC ссылается на StorageClass, provisioner (CSI driver) автоматически создаёт PV нужного размера и параметров. Поля: provisioner (driver name, например ebs.csi.aws.com), parameters (driver-specific: type, fsType, encrypted), reclaimPolicy (Delete/Retain — default Delete), volumeBindingMode (Immediate — PV создаётся сразу; WaitForFirstConsumer — ждёт Pod, чтобы выбрать топологию), allowVolumeExpansion (можно ли расширить PVC). Default StorageClass помечен annotation storageclass.kubernetes.io/is-default-class=true.",
+          "example": "apiVersion: storage.k8s.io/v1\nkind: StorageClass\nmetadata:\n  name: fast-ssd\n  annotations:\n    storageclass.kubernetes.io/is-default-class: 'true'\nprovisioner: ebs.csi.aws.com\nparameters:\n  type: gp3\n  iops: '3000'\n  throughput: '125'\n  encrypted: 'true'\nreclaimPolicy: Delete\nvolumeBindingMode: WaitForFirstConsumer\nallowVolumeExpansion: true",
+          "relatedLessons": [
+            { "title": "StorageClass dynamic", "slug": "07-storage/03-storage-class-dynamic" }
+          ]
+        },
+        {
+          "term": "CSI",
+          "termEn": "Container Storage Interface",
+          "definition": "Стандарт plugin для storage в Kubernetes (и других orchestrators). Заменил in-tree volume plugins (EBS, GCE PD, vSphere — все переехали out-of-tree). CSI driver состоит из: controller plugin (StatefulSet/Deployment в kube-system — provisioning, attach, resize) и node plugin (DaemonSet — mount/unmount на node). External sidecars: external-provisioner, external-attacher, external-resizer, external-snapshotter. CSIDriver и CSINode объекты регистрируют driver. Features: dynamic provisioning, volume expansion online, snapshots/clones, raw block volumes, generic ephemeral volumes.",
+          "example": "kubectl get csidrivers\nkubectl get csinodes\nkubectl get pods -n kube-system -l app=ebs-csi-controller\nkubectl get pods -n kube-system -l app=ebs-csi-node\nkubectl get volumeattachments",
+          "relatedLessons": [
+            { "title": "CSI and snapshots", "slug": "07-storage/05-csi-and-snapshots" }
+          ]
+        },
+        {
+          "term": "VolumeSnapshot",
+          "termEn": "VolumeSnapshot",
+          "definition": "API объект для point-in-time copy PVC. Часть snapshot.storage.k8s.io API group, реализуется через CSI driver с поддержкой snapshots. Объекты: VolumeSnapshotClass (как StorageClass — параметры), VolumeSnapshot (запрос пользователя), VolumeSnapshotContent (cluster-scoped, реальный snapshot). Из snapshot можно создать новый PVC (dataSource: VolumeSnapshot) — clone волума. Использование: backup, restore, dev/test data refresh. Snapshots обычно incremental на cloud (EBS), быстрые, но не replacement для off-site backup (живут в той же AZ/cloud).",
+          "example": "apiVersion: snapshot.storage.k8s.io/v1\nkind: VolumeSnapshot\nmetadata:\n  name: data-snap-2026-05-13\nspec:\n  volumeSnapshotClassName: csi-snapclass\n  source:\n    persistentVolumeClaimName: data\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: data-restored\nspec:\n  storageClassName: standard\n  dataSource:\n    name: data-snap-2026-05-13\n    kind: VolumeSnapshot\n    apiGroup: snapshot.storage.k8s.io\n  accessModes: [ReadWriteOnce]\n  resources: { requests: { storage: 5Gi } }",
+          "relatedLessons": [
+            { "title": "CSI and snapshots", "slug": "07-storage/05-csi-and-snapshots" }
+          ]
+        },
+        {
+          "term": "Access Modes",
+          "termEn": "PV/PVC Access Modes",
+          "definition": "Определяют, как volume может быть mounted nodes. ReadWriteOnce (RWO) — read/write одним node (Pod на этом node могут писать; classic для block storage EBS, GCE PD). ReadOnlyMany (ROX) — read-only многими nodes. ReadWriteMany (RWX) — read/write многими nodes (нужно для shared filesystem: NFS, CephFS, EFS, Azure Files). ReadWriteOncePod (RWOP, GA с v1.29) — read/write одним Pod (даже не node, новее RWO; useful для leader-election volumes). Поддержка зависит от driver: EBS — RWO only; EFS — RWO, ROX, RWX. accessMode не enforced строго — это hint, реальные ограничения у driver.",
+          "example": "kubectl get pv -o custom-columns=NAME:.metadata.name,MODES:.spec.accessModes\n# RWO — only one node at a time\n# Если Pod на node A держит PVC, новый Pod на node B → 'Multi-Attach Error'\nkubectl get events --field-selector reason=FailedAttachVolume",
+          "relatedLessons": [
+            { "title": "PV and PVC basics", "slug": "07-storage/02-pv-pvc-basics" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "config-and-secrets",
+      "name": "Configuration и secrets",
+      "terms": [
+        {
+          "term": "ConfigMap",
+          "termEn": "ConfigMap",
+          "definition": "Namespaced API объект для non-confidential конфигурации в виде key-value pairs. Хранится в etcd в plaintext. Размер до 1 MiB на ConfigMap. Способы потребления в Pod: (1) env vars через valueFrom.configMapKeyRef или envFrom.configMapRef, (2) command args через $(VAR), (3) volume mount — каждый ключ становится файлом в директории. При update ConfigMap: env vars НЕ обновляются (нужен restart Pod), volume mount обновляется автоматически с задержкой (eventual через kubelet sync, ~1 minute), но subPath mount НЕ обновляется. Immutable ConfigMap (immutable: true) — оптимизация для статичных конфигов.",
+          "example": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-config\ndata:\n  LOG_LEVEL: info\n  config.yaml: |\n    server:\n      port: 8080\n      timeout: 30s\nimmutable: false\n---\nspec:\n  containers:\n  - name: app\n    image: app:v1\n    envFrom:\n    - configMapRef:\n        name: app-config\n    volumeMounts:\n    - name: cfg\n      mountPath: /etc/app\n  volumes:\n  - name: cfg\n    configMap: { name: app-config }",
+          "relatedLessons": [
+            { "title": "ConfigMap basics", "slug": "06-configmaps-secrets/01-configmap-basics" },
+            { "title": "ConfigMap consumption", "slug": "06-configmaps-secrets/02-configmap-consumption" }
+          ]
+        },
+        {
+          "term": "Secret",
+          "termEn": "Secret",
+          "definition": "Namespaced объект для конфиденциальных данных (passwords, tokens, certificates). Структура та же что ConfigMap, но values base64-encoded. ВНИМАНИЕ: base64 — это НЕ encryption, это encoding. Real protection — encryption at rest etcd (EncryptionConfiguration), RBAC, не printing в logs/events. Types: Opaque (default, arbitrary key-value), kubernetes.io/tls (tls.crt + tls.key), kubernetes.io/dockerconfigjson (image pull), kubernetes.io/service-account-token (legacy, auto-mounted в SA), kubernetes.io/basic-auth, kubernetes.io/ssh-auth. Consumption: env vars (статичный) или volume mount (рекомендуется — обновляется). Размер до 1 MiB. Для динамичных secrets — External Secrets Operator + Vault/AWS Secrets Manager.",
+          "example": "apiVersion: v1\nkind: Secret\nmetadata:\n  name: db-creds\ntype: Opaque\ndata:\n  username: YWRtaW4=\n  password: czNjcjN0\n---\n# Использование\nspec:\n  containers:\n  - name: app\n    image: app:v1\n    env:\n    - name: DB_USER\n      valueFrom:\n        secretKeyRef:\n          name: db-creds\n          key: username",
+          "relatedLessons": [
+            { "title": "Secrets types", "slug": "06-configmaps-secrets/03-secrets-types" },
+            { "title": "Secret consumption", "slug": "06-configmaps-secrets/04-secret-consumption" }
+          ]
+        },
+        {
+          "term": "ServiceAccount",
+          "termEn": "ServiceAccount",
+          "definition": "Identity для процессов внутри Pods, used для аутентификации в API server. Каждый namespace имеет default ServiceAccount, auto-assigned Pods без явного указания. Pod получает projected token volume на /var/run/secrets/kubernetes.io/serviceaccount/token (с v1.22+ — это short-lived bound token через TokenRequest API, auto-rotated). Token используется для RBAC (RoleBinding к ServiceAccount). automountServiceAccountToken: false отключает mount, если Pod не нужно API. imagePullSecrets на ServiceAccount auto-attached к Pods, использующим этот SA.",
+          "example": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: deploy-bot\n  namespace: ci\nimagePullSecrets:\n- name: regcred\nautomountServiceAccountToken: true\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: deploy-bot-bind\n  namespace: ci\nsubjects:\n- kind: ServiceAccount\n  name: deploy-bot\n  namespace: ci\nroleRef:\n  kind: Role\n  name: deployer\n  apiGroup: rbac.authorization.k8s.io",
+          "relatedLessons": [
+            { "title": "Service accounts", "slug": "14-security/02-service-accounts" }
+          ]
+        },
+        {
+          "term": "Projected Volume",
+          "termEn": "Projected Volume",
+          "definition": "Volume type, mounting несколько источников (ConfigMap, Secret, downwardAPI, serviceAccountToken) в одну директорию. Удобно когда приложение ожидает все конфиги в одном месте. Каждый источник имеет path внутри volume. Token sources поддерживают audience, expirationSeconds — current bound token mechanism (v1.22+), more secure чем static SA token. Используется автоматически kubelet для /var/run/secrets/kubernetes.io/serviceaccount.",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata: { name: projected }\nspec:\n  containers:\n  - name: app\n    image: nginx\n    volumeMounts:\n    - name: combined\n      mountPath: /etc/app\n  volumes:\n  - name: combined\n    projected:\n      sources:\n      - configMap: { name: app-config }\n      - secret: { name: db-creds }\n      - downwardAPI:\n          items:\n          - path: 'labels'\n            fieldRef: { fieldPath: metadata.labels }\n      - serviceAccountToken:\n          path: token\n          audience: vault\n          expirationSeconds: 3600",
+          "relatedLessons": [
+            { "title": "Secret consumption", "slug": "06-configmaps-secrets/04-secret-consumption" }
+          ]
+        },
+        {
+          "term": "Encryption at Rest",
+          "termEn": "Encryption at Rest",
+          "definition": "Шифрование Secrets (и других ресурсов) в etcd. По умолчанию etcd хранит данные в plaintext на диске — root на etcd node может прочитать все Secrets. EncryptionConfiguration в kube-apiserver --encryption-provider-config указывает: какие resources шифровать (secrets, configmaps), какие providers использовать (aescbc, aesgcm, kms — для KMS интеграции с AWS/GCP/Azure/HashiCorp Vault), порядок providers (первый — для записи, все — для чтения, что позволяет rotate keys). После включения нужно перешифровать существующие данные: kubectl get secrets -A -o json | kubectl replace -f -.",
+          "example": "# /etc/kubernetes/encryption-config.yaml\napiVersion: apiserver.config.k8s.io/v1\nkind: EncryptionConfiguration\nresources:\n- resources: [secrets]\n  providers:\n  - aescbc:\n      keys:\n      - name: key1\n        secret: <base64 32-byte key>\n  - identity: {}\n# Re-encrypt existing\nkubectl get secrets --all-namespaces -o json | kubectl replace -f -",
+          "relatedLessons": [
+            { "title": "Secrets types", "slug": "06-configmaps-secrets/03-secrets-types" }
+          ]
+        },
+        {
+          "term": "imagePullSecret",
+          "termEn": "Image Pull Secret",
+          "definition": "Secret типа kubernetes.io/dockerconfigjson, содержащий credentials для pulling images из private registry. Прикрепляется к Pod через spec.imagePullSecrets или к ServiceAccount (тогда auto-attached всем Pods c этим SA). Создаётся: kubectl create secret docker-registry NAME --docker-server=... --docker-username=... --docker-password=... --docker-email=... . Без него Pod из private registry получит ImagePullBackOff с 401/403. Multiple imagePullSecrets allowed (попробует все). Для big org — лучше один SA с pull secret на namespace, чем дублировать в каждом Pod.",
+          "example": "kubectl create secret docker-registry regcred \\\n  --docker-server=registry.example.com \\\n  --docker-username=ci \\\n  --docker-password=$TOKEN \\\n  --docker-email=ci@example.com\n---\napiVersion: v1\nkind: Pod\nmetadata: { name: private-app }\nspec:\n  containers:\n  - name: app\n    image: registry.example.com/team/app:v1\n  imagePullSecrets:\n  - name: regcred",
+          "relatedLessons": [
+            { "title": "Image pull policy", "slug": "04-pods-images/05-image-pull" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "name": "Безопасность",
+      "terms": [
+        {
+          "term": "SecurityContext",
+          "termEn": "SecurityContext",
+          "definition": "Spec для определения privilege и access control для Pod/Container. На Pod-level (spec.securityContext) применяется ко всем контейнерам: runAsUser, runAsGroup, runAsNonRoot, fsGroup (group ownership volumes), supplementalGroups, seLinuxOptions, seccompProfile, sysctls. На Container-level (containers[].securityContext) переопределяет: добавляет capabilities (add/drop), privileged, allowPrivilegeEscalation, readOnlyRootFilesystem, procMount. Best practices: runAsNonRoot: true, readOnlyRootFilesystem: true, drop ALL capabilities, seccompProfile: RuntimeDefault, allowPrivilegeEscalation: false — это минимум для Pod Security Standards Restricted.",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata: { name: secure-app }\nspec:\n  securityContext:\n    runAsNonRoot: true\n    runAsUser: 10001\n    fsGroup: 10001\n    seccompProfile: { type: RuntimeDefault }\n  containers:\n  - name: app\n    image: app:v1\n    securityContext:\n      allowPrivilegeEscalation: false\n      readOnlyRootFilesystem: true\n      capabilities:\n        drop: [ALL]",
+          "relatedLessons": [
+            { "title": "Security context", "slug": "14-security/01-security-context" }
+          ]
+        },
+        {
+          "term": "RBAC",
+          "termEn": "Role-Based Access Control",
+          "definition": "Стандартный механизм авторизации в Kubernetes — кто может делать что на каких ресурсах. Объекты в rbac.authorization.k8s.io/v1: Role (namespaced — права на ресурсы в одном NS), ClusterRole (cluster-scoped — права на cluster-wide ресурсы или для использования в нескольких NS), RoleBinding (привязка Role или ClusterRole к Subject в namespace), ClusterRoleBinding (привязка ClusterRole к Subject cluster-wide). Subjects: User, Group, ServiceAccount. Rules: apiGroups, resources, verbs (get, list, watch, create, update, patch, delete), resourceNames (опционально). Aggregated ClusterRoles — combine roles by label.",
+          "example": "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  namespace: dev\n  name: pod-reader\nrules:\n- apiGroups: ['']\n  resources: [pods, pods/log]\n  verbs: [get, list, watch]\n---\nkind: RoleBinding\nmetadata: { name: read-pods, namespace: dev }\nsubjects:\n- kind: User\n  name: jane@example.com\nroleRef:\n  kind: Role\n  name: pod-reader\n  apiGroup: rbac.authorization.k8s.io\n# Проверка\nkubectl auth can-i list pods --as=jane@example.com -n dev",
+          "relatedLessons": [
+            { "title": "RBAC", "slug": "14-security/03-rbac" }
+          ]
+        },
+        {
+          "term": "Role",
+          "termEn": "Role",
+          "definition": "Namespaced RBAC объект, определяющий список разрешённых verbs на resources внутри ОДНОГО namespace. Например, Role 'developer' в namespace 'dev' даёт create/get/list/update Pods/Deployments/Services. Сама по себе Role ничего не даёт — нужна RoleBinding, привязывающая Role к Subject. Rules могут специфицировать resourceNames для гранулярного доступа (например, только Secret с именем 'my-secret'). Sub-resources (pods/log, pods/exec, pods/portforward) задаются отдельно — log не дают вместе с get pod автоматически.",
+          "example": "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  namespace: ci\n  name: deployer\nrules:\n- apiGroups: [apps]\n  resources: [deployments, replicasets]\n  verbs: [get, list, watch, create, update, patch, delete]\n- apiGroups: ['']\n  resources: [pods, pods/log]\n  verbs: [get, list]\n- apiGroups: ['']\n  resources: [configmaps]\n  resourceNames: [app-config]\n  verbs: [get, update]",
+          "relatedLessons": [
+            { "title": "RBAC", "slug": "14-security/03-rbac" }
+          ]
+        },
+        {
+          "term": "RoleBinding",
+          "termEn": "RoleBinding",
+          "definition": "Namespaced объект, привязывающий Role (или ClusterRole) к Subject (User, Group, ServiceAccount) внутри namespace. Subject получает permissions из roleRef в этом namespace. Можно binding ClusterRole в RoleBinding — тогда permissions ClusterRole применяются только к ресурсам этого namespace (удобно: один ClusterRole 'reader' + RoleBinding в каждом namespace). Subject ServiceAccount можно binding из другого namespace (указав subjects.namespace), но subject User/Group — глобальные сущности.",
+          "example": "apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: deployer-bind\n  namespace: ci\nsubjects:\n- kind: ServiceAccount\n  name: github-actions\n  namespace: ci\n- kind: Group\n  name: 'devops-team'\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: Role\n  name: deployer\n  apiGroup: rbac.authorization.k8s.io",
+          "relatedLessons": [
+            { "title": "RBAC", "slug": "14-security/03-rbac" }
+          ]
+        },
+        {
+          "term": "ClusterRole",
+          "termEn": "ClusterRole",
+          "definition": "Cluster-scoped RBAC объект. В отличие от Role: (1) даёт доступ к cluster-scoped ресурсам (Nodes, PV, ClusterRoles, namespaces); (2) даёт доступ к non-resource URLs (/healthz, /metrics); (3) даёт доступ к namespaced ресурсам ACROSS ALL namespaces (через ClusterRoleBinding) или в одном namespace (через RoleBinding). Built-in ClusterRoles: cluster-admin, admin, edit, view. Aggregated ClusterRole — собирается из других ClusterRoles по aggregationRule (label selector), удобно для extensible permissions (CRDs, operators).",
+          "example": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: { name: node-reader }\nrules:\n- apiGroups: ['']\n  resources: [nodes, nodes/status]\n  verbs: [get, list, watch]\n- nonResourceURLs: ['/metrics', '/healthz']\n  verbs: [get]\n---\n# Built-ins\nkubectl get clusterrole cluster-admin -o yaml\nkubectl get clusterrole view -o yaml",
+          "relatedLessons": [
+            { "title": "RBAC", "slug": "14-security/03-rbac" }
+          ]
+        },
+        {
+          "term": "ClusterRoleBinding",
+          "termEn": "ClusterRoleBinding",
+          "definition": "Cluster-scoped binding: привязывает ClusterRole к Subject cluster-wide. Subject получает permissions ClusterRole на всех ресурсах (cluster-scoped и namespaced во всех NS). Используется осторожно — даёт wide permissions. Например, cluster-admin ClusterRoleBinding к user даёт full admin доступ. Default ClusterRoleBindings: system:masters (для kubeadm certs), cluster-admin, system:node, system:kube-controller-manager. Для большинства приложений — RoleBinding к ClusterRole в нужном NS, не ClusterRoleBinding.",
+          "example": "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: { name: admin-bind }\nsubjects:\n- kind: User\n  name: admin@example.com\n  apiGroup: rbac.authorization.k8s.io\nroleRef:\n  kind: ClusterRole\n  name: cluster-admin\n  apiGroup: rbac.authorization.k8s.io\n# Проверка\nkubectl auth can-i '*' '*' --as=admin@example.com",
+          "relatedLessons": [
+            { "title": "RBAC", "slug": "14-security/03-rbac" }
+          ]
+        },
+        {
+          "term": "Pod Security Standards",
+          "termEn": "Pod Security Standards (PSS)",
+          "definition": "Три baseline policies для security защиты Pod: Privileged (no restrictions — wide-open для system workloads), Baseline (минимум restrictions — запрещает hostNetwork, hostPath, privileged containers, добавление capabilities, host ports etc), Restricted (heavily restricted — требует runAsNonRoot, dropping all capabilities, seccompProfile RuntimeDefault, allowPrivilegeEscalation: false, readOnlyRootFilesystem не required но рекомендован). PSS — это спецификация policies, реализуется Pod Security Admission (built-in admission controller, GA с v1.25) или внешним policy engine (Kyverno, OPA Gatekeeper).",
+          "example": "# Применить PSS уровень к namespace\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: prod\n  labels:\n    pod-security.kubernetes.io/enforce: restricted\n    pod-security.kubernetes.io/enforce-version: latest\n    pod-security.kubernetes.io/audit: restricted\n    pod-security.kubernetes.io/warn: restricted\n# Test\nkubectl run priv --image=nginx --privileged -n prod\n# Error: violates PodSecurity 'restricted:latest'",
+          "relatedLessons": [
+            { "title": "Pod Security Standards", "slug": "14-security/04-pod-security-standards" }
+          ]
+        },
+        {
+          "term": "Pod Security Admission",
+          "termEn": "Pod Security Admission (PSA)",
+          "definition": "Built-in admission controller (GA v1.25), enforce'щий Pod Security Standards на уровне namespace через labels. Три mode: enforce (rejects non-compliant Pods), audit (logs violation в audit), warn (warning в kubectl/dashboard). Каждый mode имеет version label (latest, v1.30, etc — для постепенного rollout новых правил). Не покрывает: PSP-style mutation, fine-grained customisation, cluster-wide policies — для этого используются Kyverno или Gatekeeper. Заменил deprecated PodSecurityPolicy (PSP, удалён в v1.25). exemptions можно настроить в AdmissionConfiguration.",
+          "example": "kubectl label ns app pod-security.kubernetes.io/enforce=baseline\nkubectl label ns app pod-security.kubernetes.io/warn=restricted\n# AdmissionConfiguration\napiVersion: pod-security.admission.config.k8s.io/v1\nkind: PodSecurityConfiguration\ndefaults:\n  enforce: baseline\n  enforce-version: latest\nexemptions:\n  namespaces: [kube-system]",
+          "relatedLessons": [
+            { "title": "Pod Security Standards", "slug": "14-security/04-pod-security-standards" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lifecycle",
+      "name": "Lifecycle",
+      "terms": [
+        {
+          "term": "Probes",
+          "termEn": "Liveness / Readiness / Startup Probes",
+          "definition": "Механизмы health-check контейнеров, выполняемые kubelet. Три типа: livenessProbe (если fail — kubelet перезапускает container), readinessProbe (если fail — Pod удаляется из EndpointSlices Service, traffic не идёт), startupProbe (для медленно стартующих apps — отключает другие probes, пока не пройдёт; защищает от убийства liveness'ом во время startup). Handlers: exec (cmd в container), httpGet (HTTP request на path:port), tcpSocket (open TCP), grpc (с v1.27 GA — gRPC health protocol). Параметры: initialDelaySeconds, periodSeconds, timeoutSeconds, successThreshold, failureThreshold.",
+          "example": "containers:\n- name: app\n  image: app:v1\n  startupProbe:\n    httpGet: { path: /healthz, port: 8080 }\n    failureThreshold: 30\n    periodSeconds: 10\n  livenessProbe:\n    httpGet: { path: /healthz, port: 8080 }\n    periodSeconds: 10\n    timeoutSeconds: 1\n    failureThreshold: 3\n  readinessProbe:\n    httpGet: { path: /ready, port: 8080 }\n    periodSeconds: 5\n    failureThreshold: 2",
+          "relatedLessons": [
+            { "title": "Probes overview", "slug": "12-probes/01-probes-overview" },
+            { "title": "Probe timing", "slug": "12-probes/03-probe-timing" }
+          ]
+        },
+        {
+          "term": "restartPolicy",
+          "termEn": "restartPolicy",
+          "definition": "Pod-level field, определяющий, перезапускается ли контейнер при exit. Always (default — для Deployment/StatefulSet, ВСЕГДА restart, exponential backoff: 10s, 20s, 40s, 80s, 160s, 300s cap), OnFailure (рестарт только если exit code != 0; используется для Job), Never (никогда; контейнер завершён → Pod в Succeeded/Failed). Применяется на Pod level (одинаковый для всех контейнеров). С v1.28+ (beta v1.29, GA v1.33) появилось container-level restartPolicy на init containers — это и определяет native sidecar (значение Always).",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata: { name: batch }\nspec:\n  restartPolicy: OnFailure\n  containers:\n  - name: worker\n    image: worker:v1\n# Native sidecar (GA v1.33)\nspec:\n  initContainers:\n  - name: sidecar\n    image: log-shipper:v1\n    restartPolicy: Always  # native sidecar\n  containers:\n  - name: app\n    image: app:v1",
+          "relatedLessons": [
+            { "title": "Restart policy", "slug": "04-pods-images/03-restart-policy" }
+          ]
+        },
+        {
+          "term": "terminationGracePeriodSeconds",
+          "termEn": "terminationGracePeriodSeconds",
+          "definition": "Pod-level: время (sec), даваемое контейнерам для graceful shutdown после SIGTERM перед kubelet'овским SIGKILL. Default 30s. Процесс termination: (1) Pod помечается deletionTimestamp; (2) kubelet вызывает preStop hook (если есть) — синхронно; (3) SIGTERM сигнал процессу 1 в каждом контейнере; (4) ждёт grace period; (5) если контейнер ещё жив — SIGKILL. Параллельно: Pod удаляется из EndpointSlices, traffic перестаёт идти (но это асинхронно — нужно preStop sleep чтобы дать proxy time на обновление правил). Job/CronJob c длинной работой — увеличить до часов.",
+          "example": "spec:\n  terminationGracePeriodSeconds: 60\n  containers:\n  - name: app\n    image: app:v1\n    lifecycle:\n      preStop:\n        exec:\n          command: ['/bin/sh', '-c', 'sleep 10 && ./drain.sh']\n# При delete: SIGTERM → ждём 60s → SIGKILL",
+          "relatedLessons": [
+            { "title": "Pod lifecycle", "slug": "04-pods-images/02-pod-lifecycle" },
+            { "title": "Graceful shutdown", "slug": "19-production-patterns/02-graceful-shutdown" }
+          ]
+        },
+        {
+          "term": "preStop Hook",
+          "termEn": "preStop Lifecycle Hook",
+          "definition": "Lifecycle hook, вызываемый kubelet СИНХРОННО перед SIGTERM. Handler — exec (command в container) или httpGet (HTTP request на endpoint). Используется для: drain active connections (load balancer registration), finalize state, sleep чтобы дать time service mesh / kube-proxy обновить routes до того как процесс умрёт. SIGTERM не отправляется пока preStop running (но грейс period начинает течь). postStart hook — аналог для startup, но не блокирует Ready state (приложение может ответить до postStart).",
+          "example": "lifecycle:\n  postStart:\n    exec:\n      command: ['/bin/sh', '-c', 'echo started > /tmp/started']\n  preStop:\n    httpGet:\n      path: /shutdown\n      port: 8080\n# Или для zero-downtime — задержка перед SIGTERM\nlifecycle:\n  preStop:\n    exec:\n      command: ['/bin/sh', '-c', 'sleep 15']",
+          "relatedLessons": [
+            { "title": "Graceful shutdown", "slug": "19-production-patterns/02-graceful-shutdown" }
+          ]
+        },
+        {
+          "term": "Init Container",
+          "termEn": "Init Container",
+          "definition": "Container, выполняющийся ДО основных containers Pod. Запускаются последовательно (один за другим), каждый должен exit 0 чтобы перейти к следующему. Используется для: pre-conditions (wait DB ready), data setup (download config, clone repo, generate certs), permission fixes (chown volume). Образ может быть отличным от app (busybox, alpine, sdk image). Resources подсчитываются: max(sum app containers, max init container). Logs: kubectl logs <pod> -c <init-container>. С v1.29+ можно сделать init container 'native sidecar' через restartPolicy: Always — он работает параллельно с app containers до конца Pod.",
+          "example": "apiVersion: v1\nkind: Pod\nmetadata: { name: init-demo }\nspec:\n  initContainers:\n  - name: wait-db\n    image: busybox\n    command: ['sh', '-c', 'until nslookup postgres; do sleep 2; done']\n  - name: migrate\n    image: migrate:v1\n    command: ['./migrate.sh']\n  containers:\n  - name: app\n    image: app:v1",
+          "relatedLessons": [
+            { "title": "Init containers", "slug": "11-multi-container-patterns/02-init-containers" }
+          ]
+        },
+        {
+          "term": "Sidecar Container",
+          "termEn": "Sidecar Container",
+          "definition": "Pattern: дополнительный container в Pod, расширяющий функциональность app (логирование, прокси, sync). Классически реализован как обычный container c shared volume — но проблема: при stop app sidecar не получает signal порядка, при init работа sidecar не доступна init containers. Native Sidecar (v1.28 beta, v1.29 stable) — init container c restartPolicy: Always: запускается до app containers (доступен init), не блокирует app start (когда startupProbe pass), shutdown в reverse order. Pattern uses: log shipper (Fluent Bit), service mesh proxy (Envoy sidecar — Istio, Linkerd), config reloader, monitoring.",
+          "example": "# Native sidecar (GA v1.33)\napiVersion: v1\nkind: Pod\nmetadata: { name: with-sidecar }\nspec:\n  initContainers:\n  - name: log-shipper\n    image: fluent-bit:3.0\n    restartPolicy: Always  # native sidecar\n    volumeMounts:\n    - { name: logs, mountPath: /var/log/app }\n  containers:\n  - name: app\n    image: app:v1\n    volumeMounts:\n    - { name: logs, mountPath: /var/log/app }\n  volumes:\n  - name: logs\n    emptyDir: {}",
+          "relatedLessons": [
+            { "title": "Sidecar pattern", "slug": "11-multi-container-patterns/03-sidecar-pattern" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "api-and-tooling",
+      "name": "API и инструменты",
+      "terms": [
+        {
+          "term": "API Group",
+          "termEn": "API Group",
+          "definition": "Логическая группировка API ресурсов. URL формат: /apis/<group>/<version>/<resource>. Core group (пустая, legacy) — /api/v1/* для Pod, Service, ConfigMap, Secret, Node, PV. Named groups: apps/v1 (Deployment, StatefulSet, DaemonSet, ReplicaSet), batch/v1 (Job, CronJob), networking.k8s.io/v1 (NetworkPolicy, Ingress), rbac.authorization.k8s.io/v1 (Role, RoleBinding), storage.k8s.io/v1 (StorageClass), policy/v1 (PodDisruptionBudget). CRDs создают новые groups (cert-manager.io, etc). Versions per group: v1alpha1, v1beta1, v1 — указывает на stability.",
+          "example": "kubectl api-versions\nkubectl api-resources\nkubectl api-resources --api-group=apps\nkubectl get --raw /apis/apps/v1 | jq\nkubectl explain deployment\nkubectl explain deployment.spec.strategy --api-version=apps/v1",
+          "relatedLessons": [
+            { "title": "API resources and explain", "slug": "03-kubectl-api/04-explain-api-resources" },
+            { "title": "Versions and API", "slug": "01-kubernetes-landscape/04-versions-releases-api" }
+          ]
+        },
+        {
+          "term": "kubectl",
+          "termEn": "kubectl",
+          "definition": "Официальный CLI для взаимодействия с Kubernetes API. Команды: get/describe/logs (read), create/apply/edit/patch/replace (write), delete, exec/port-forward/attach (debug), rollout/scale/autoscale (workload management), auth/cluster-info/config/api-resources (meta). Imperative (create/run/expose) vs declarative (apply -f). Output formats: -o yaml/json/wide/jsonpath/custom-columns/go-template. Plugins via kubectl-<name> binaries (Krew package manager). Performance tip: --use-protocol-buffers, --as для impersonation. Aliases: k=kubectl, экзамене обязателен.",
+          "example": "kubectl get pods -n prod -o wide\nkubectl describe pod web-abc\nkubectl logs -f web-abc -c app\nkubectl exec -it web-abc -- sh\nkubectl apply -f manifest.yaml\nkubectl delete pod web-abc --grace-period=0 --force\nkubectl rollout undo deployment web\nkubectl get pod -o jsonpath='{.items[*].metadata.name}'\nkubectl auth can-i create pods",
+          "relatedLessons": [
+            { "title": "kubectl install and config", "slug": "03-kubectl-api/01-kubectl-install-config" },
+            { "title": "kubectl shortcuts", "slug": "20-ckad-exam/03-kubectl-shortcuts-aliases" }
+          ]
+        },
+        {
+          "term": "kubeconfig",
+          "termEn": "kubeconfig",
+          "definition": "YAML файл (~/.kube/config или $KUBECONFIG path), хранящий credentials и connection details. Структура: clusters (apiserver URL + CA), users (auth: client cert, token, exec plugin для OIDC/IAM), contexts (cluster + user + namespace). current-context указывает default. Один kubeconfig может содержать много контекстов (multi-cluster setup). Переключение: kubectl config use-context. Утилиты: kubectx, kubens. Безопасность: содержит секреты, права 600. Merge нескольких файлов: KUBECONFIG=~/.kube/c1:~/.kube/c2 kubectl config view --flatten.",
+          "example": "kubectl config view\nkubectl config get-contexts\nkubectl config current-context\nkubectl config use-context prod\nkubectl config set-context --current --namespace=app\nkubectl config delete-context old-cluster\n# Multiple files\nexport KUBECONFIG=~/.kube/dev:~/.kube/prod\nkubectl config view --flatten > ~/.kube/merged",
+          "relatedLessons": [
+            { "title": "kubectl install and config", "slug": "03-kubectl-api/01-kubectl-install-config" },
+            { "title": "Contexts and namespaces", "slug": "03-kubectl-api/03-contexts-namespaces" }
+          ]
+        },
+        {
+          "term": "Context",
+          "termEn": "kubeconfig Context",
+          "definition": "Именованная комбинация (cluster, user, namespace) в kubeconfig. Переключение контекстов меняет ВСЕ три атрибута одновременно. Контекст определяет какой кластер использует kubectl, как аутентифицируется, и какой namespace по умолчанию. Один user может работать с несколькими clusters; один cluster может иметь несколько users (с разным RBAC). Удобно для разделения dev/stage/prod. Тулзы вроде kubectx показывают контексты, fzf-style selection. На экзамене CKAD — переключение между namespaces намного чаще, чем контексты.",
+          "example": "kubectl config get-contexts\n# CURRENT   NAME       CLUSTER    AUTHINFO   NAMESPACE\n# *         dev-app    dev        jane       app\nkubectl config use-context prod-app\nkubectl config set-context dev-app --namespace=dev\nkubectl config rename-context old new",
+          "relatedLessons": [
+            { "title": "Contexts and namespaces", "slug": "03-kubectl-api/03-contexts-namespaces" }
+          ]
+        },
+        {
+          "term": "Watch Stream",
+          "termEn": "Watch API",
+          "definition": "Механизм API server для подписки на изменения ресурсов в реальном времени. Клиент делает GET с параметром watch=true (или kubectl get --watch) — соединение остаётся открытым, server шлёт events (ADDED, MODIFIED, DELETED, ERROR, BOOKMARK) при изменениях. Контроллеры активно используют watch для reconciliation: kube-controller-manager, kubelet, kube-proxy watching API server. Optimization: resourceVersion (start from), label/field selectors, BOOKMARK events для re-establishing connection без re-list. Реализация — long polling over chunked HTTP или HTTP/2 streaming.",
+          "example": "kubectl get pods --watch\nkubectl get events --watch\nkubectl get --raw '/api/v1/namespaces/default/pods?watch=true&timeoutSeconds=120'\n# В клиентских библиотеках (client-go)\n# informer pattern: List + Watch + local cache + reconcile",
+          "relatedLessons": [
+            { "title": "API resources and explain", "slug": "03-kubectl-api/04-explain-api-resources" }
+          ]
+        },
+        {
+          "term": "CRD",
+          "termEn": "CustomResourceDefinition",
+          "definition": "Cluster-scoped объект, расширяющий Kubernetes API новым типом ресурса. После apply CRD пользователи могут создавать инстансы Custom Resource (CR), работать с ним через kubectl. CRD задаёт: group, names (kind, plural, singular, shortNames), scope (Namespaced/Cluster), versions, schema (OpenAPI v3), validation, subresources (status, scale), printerColumns, conversion strategy (multi-version). CR сам по себе только хранит data — для логики нужен controller (operator), watching CR и reconciling реальное состояние. Examples: Prometheus, cert-manager, ArgoCD, Istio — все используют CRD.",
+          "example": "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: backups.storage.example.com\nspec:\n  group: storage.example.com\n  scope: Namespaced\n  names:\n    plural: backups\n    singular: backup\n    kind: Backup\n    shortNames: [bk]\n  versions:\n  - name: v1\n    served: true\n    storage: true\n    schema:\n      openAPIV3Schema:\n        type: object\n        properties:\n          spec:\n            type: object\n            properties:\n              schedule: { type: string }",
+          "relatedLessons": [
+            { "title": "CRD concept", "slug": "18-crds-operators/01-crd-concept" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "deployment-strategies",
+      "name": "Deployment strategies",
+      "terms": [
+        {
+          "term": "RollingUpdate",
+          "termEn": "RollingUpdate Strategy",
+          "definition": "Default strategy для Deployment. Постепенная замена старых Pods новыми: создаётся новый ReplicaSet, scaled up, старый scaled down. Параметры: maxSurge (default 25% — сколько Pods СВЕРХ replicas можно создать одновременно), maxUnavailable (default 25% — сколько Pods можно убрать одновременно). Можно задавать абсолютно (1) или в %. Безопасный update требует readiness probes — иначе balancer пошлёт traffic в not-ready Pod. progressDeadlineSeconds (default 600) — таймаут rollout. minReadySeconds — задержка перед марком Pod available после ready (sanity wait).",
+          "example": "spec:\n  replicas: 10\n  strategy:\n    type: RollingUpdate\n    rollingUpdate:\n      maxSurge: 2\n      maxUnavailable: 0  # zero-downtime\n  minReadySeconds: 10\n  progressDeadlineSeconds: 300\n# Force rollout\nkubectl rollout restart deployment web\nkubectl rollout status deployment web\nkubectl rollout history deployment web",
+          "relatedLessons": [
+            { "title": "Rolling update mechanics", "slug": "16-deployment-strategies/01-rolling-update-mechanics" }
+          ]
+        },
+        {
+          "term": "Recreate",
+          "termEn": "Recreate Strategy",
+          "definition": "Strategy для Deployment, убивающая ВСЕ старые Pods перед созданием новых — это означает downtime. Используется когда: app не поддерживает running multiple versions одновременно (например, schema migration с breaking change на shared storage, singleton workloads, app использующий exclusive RWO PVC). maxSurge/maxUnavailable не применимы. Быстрее RollingUpdate (меньше overhead), но опасно для production. После Recreate Pods начинают одновременно — Storage / DB / cache могут не справиться с нагрузкой connection storm.",
+          "example": "apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: legacy-app }\nspec:\n  strategy:\n    type: Recreate\n  replicas: 3\n  selector:\n    matchLabels: { app: legacy }\n  template:\n    metadata:\n      labels: { app: legacy }\n    spec:\n      containers:\n      - name: app\n        image: legacy:v2",
+          "relatedLessons": [
+            { "title": "Recreate strategy", "slug": "16-deployment-strategies/03-recreate-strategy" }
+          ]
+        },
+        {
+          "term": "Blue-Green Deployment",
+          "termEn": "Blue-Green Deployment",
+          "definition": "Strategy: одновременно работают две полные версии приложения — Blue (current) и Green (new). Traffic переключается с Blue на Green одномоментно (switch Service selector или Ingress backend). Откат — мгновенный обратный switch. Pros: zero-downtime, instant rollback. Cons: 2x ресурсы во время transition. Реализация в native Kubernetes — два Deployments (web-blue, web-green) и Service с selector, который меняется через kubectl patch или label updates. Лучше реализуется через Argo Rollouts, Flagger, который автоматизирует переключение, smoke tests, rollback.",
+          "example": "# Service переключает selector\napiVersion: v1\nkind: Service\nmetadata: { name: web }\nspec:\n  selector:\n    app: web\n    version: blue  # переключить на green\n  ports: [{ port: 80, targetPort: 8080 }]\n---\n# Деплои blue и green parallel\nkubectl get deploy -l app=web\n# web-blue, web-green\nkubectl patch svc web -p '{\"spec\":{\"selector\":{\"version\":\"green\"}}}'",
+          "relatedLessons": [
+            { "title": "Blue-green canary", "slug": "16-deployment-strategies/04-blue-green-canary" }
+          ]
+        },
+        {
+          "term": "Canary Deployment",
+          "termEn": "Canary Deployment",
+          "definition": "Strategy: новая версия деплоится постепенно — сначала на маленький % трафика (5-10%), мониторится, затем расширяется. Откат — уменьшить % обратно до 0. Pros: limited blast radius, real production data testing. Cons: сложнее реализация чем blue-green. Native реализация: два Deployments с разным replicas (web-stable 9, web-canary 1) — Service селектит обе по common label. Weighted traffic точнее через service mesh (Istio VirtualService) или Argo Rollouts / Flagger (auto-promote по metrics из Prometheus).",
+          "example": "# Два Deployments, общий Service\napiVersion: apps/v1\nkind: Deployment\nmetadata: { name: web-stable }\nspec:\n  replicas: 9\n  selector: { matchLabels: { app: web } }\n  template:\n    metadata: { labels: { app: web, track: stable } }\n    spec: { containers: [{ name: app, image: app:v1 }] }\n---\nkind: Deployment\nmetadata: { name: web-canary }\nspec:\n  replicas: 1  # 10% трафика\n  selector: { matchLabels: { app: web } }\n  template:\n    metadata: { labels: { app: web, track: canary } }\n    spec: { containers: [{ name: app, image: app:v2 }] }",
+          "relatedLessons": [
+            { "title": "Blue-green canary", "slug": "16-deployment-strategies/04-blue-green-canary" }
+          ]
+        },
+        {
+          "term": "PodDisruptionBudget",
+          "termEn": "PodDisruptionBudget (PDB)",
+          "definition": "Объект (policy/v1), ограничивающий количество voluntary disruptions Pods приложения. Voluntary disruptions: drain node (kubectl drain), cluster autoscaler scale-down, manual delete. Involuntary (node crash, hardware failure) НЕ контролируется PDB. Поля: selector (какие Pods), minAvailable ИЛИ maxUnavailable (число или %). Eviction API проверяет PDB: если eviction нарушит budget — отказ. Without PDB кластер может вынести все Pods одновременно. Для HA: minAvailable: 2 или maxUnavailable: 1. unhealthyPodEvictionPolicy: IfHealthyBudget (default — не evict unhealthy) или AlwaysAllow (evict unhealthy всегда).",
+          "example": "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: web-pdb\nspec:\n  minAvailable: 2  # всегда минимум 2 Pod\n  selector:\n    matchLabels: { app: web }\n  unhealthyPodEvictionPolicy: AlwaysAllow\n# Проверка\nkubectl get pdb\nkubectl describe pdb web-pdb",
+          "relatedLessons": [
+            { "title": "Zero-downtime deployments", "slug": "19-production-patterns/03-zero-downtime-deployments" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "name": "Инструменты",
+      "terms": [
+        {
+          "term": "Helm",
+          "termEn": "Helm",
+          "definition": "Package manager для Kubernetes (CNCF graduated). Управляет lifecycle 'release' — instance Chart, deployed в namespace. Команды: helm install <release> <chart>, helm upgrade, helm rollback, helm uninstall. Helm 3 — client-only (без Tiller на cluster), все state хранится как Secret в namespace release. Repositories — место хранения charts (Artifact Hub, OCI registries). Values flattening: default values.yaml + user values + --set CLI overrides. Hooks: pre-install, post-install, pre-upgrade и т.д. — для миграций, backup. Helm — стандарт для распространения K8s apps.",
+          "example": "helm repo add bitnami https://charts.bitnami.com/bitnami\nhelm repo update\nhelm search repo redis\nhelm install my-redis bitnami/redis --namespace cache --create-namespace\nhelm upgrade my-redis bitnami/redis --set replica.replicaCount=3\nhelm list -A\nhelm rollback my-redis 1\nhelm uninstall my-redis",
+          "relatedLessons": [
+            { "title": "Helm fundamentals", "slug": "17-helm-kustomize/01-helm-fundamentals" },
+            { "title": "Helm install upgrade", "slug": "17-helm-kustomize/02-helm-install-upgrade" }
+          ]
+        },
+        {
+          "term": "Chart",
+          "termEn": "Helm Chart",
+          "definition": "Helm package — директория с templates, values, dependencies. Структура: Chart.yaml (metadata: name, version, appVersion, dependencies), values.yaml (default config), templates/ (Go-template манифесты с {{ .Values.foo }} interpolation), templates/_helpers.tpl (named templates, helpers), templates/NOTES.txt (post-install message), charts/ (sub-charts), crds/ (CRD installed before main install). Template engine — Go template + Sprig functions + Helm-specific (include, required, tpl, lookup). Packaging: helm package . — создаёт tgz. Publishing: chart repo (index.yaml) или OCI registry (helm push oci://...).",
+          "example": "# Структура chart\nmychart/\n  Chart.yaml         # metadata\n  values.yaml        # defaults\n  templates/\n    deployment.yaml  # use {{ .Values.image.tag }}\n    service.yaml\n    _helpers.tpl\n    NOTES.txt\n  charts/            # subcharts\n  crds/\n# Создание\nhelm create mychart\nhelm lint mychart\nhelm template mychart --debug\nhelm package mychart",
+          "relatedLessons": [
+            { "title": "Helm fundamentals", "slug": "17-helm-kustomize/01-helm-fundamentals" },
+            { "title": "Helm templating", "slug": "17-helm-kustomize/03-helm-templating" }
+          ]
+        },
+        {
+          "term": "Helm Release",
+          "termEn": "Helm Release",
+          "definition": "Инстанс Chart, deployed в namespace. Имеет уникальное имя (per namespace), revision (incremented с каждым upgrade), status (deployed, failed, pending-upgrade, uninstalled). State хранится в Secret в release namespace (sh.helm.release.v1.<release>.v<revision>) с base64-encoded manifests + values. Helm 3 поддерживает много releases одного chart в namespace. helm history <release> показывает все revisions. helm rollback <release> <revision> — откат на старый snapshot. При uninstall секреты удаляются (--keep-history оставляет).",
+          "example": "helm install web ./mychart -n prod\nhelm upgrade web ./mychart --set replicas=5 -n prod\nhelm history web -n prod\n# REVISION   STATUS     CHART      DESCRIPTION\n# 1          superseded mychart-1  Install complete\n# 2          deployed   mychart-1  Upgrade complete\nhelm rollback web 1 -n prod\nhelm get values web -n prod\nhelm get manifest web -n prod",
+          "relatedLessons": [
+            { "title": "Helm install upgrade", "slug": "17-helm-kustomize/02-helm-install-upgrade" }
+          ]
+        },
+        {
+          "term": "Kustomize",
+          "termEn": "Kustomize",
+          "definition": "Tool для template-free customization Kubernetes manifests. Интегрирован в kubectl (kubectl apply -k <dir>). Подход: base/ — manifest для общего, overlays/ — патчи для окружений (dev, stage, prod). kustomization.yaml декларирует resources, namePrefix, namespace, commonLabels, configMapGenerator, secretGenerator, patches (strategic merge, JSON 6902), replacements. Преимущество над Helm: нет template engine, плоский YAML, легко прочитать diff. Минус: меньше абстракции для shared configs. Часто используется в GitOps (ArgoCD, Flux).",
+          "example": "# base/kustomization.yaml\nresources:\n- deployment.yaml\n- service.yaml\ncommonLabels:\n  app: web\n---\n# overlays/prod/kustomization.yaml\nresources:\n- ../../base\nnamespace: prod\nnamePrefix: prod-\nreplicas:\n- name: web\n  count: 10\npatches:\n- path: replicas-patch.yaml\nimages:\n- name: web\n  newTag: v2.0.0\n# Применение\nkubectl apply -k overlays/prod\nkustomize build overlays/prod",
+          "relatedLessons": [
+            { "title": "Kustomize fundamentals", "slug": "17-helm-kustomize/04-kustomize-fundamentals" },
+            { "title": "Helm vs Kustomize", "slug": "17-helm-kustomize/05-helm-vs-kustomize" }
+          ]
+        },
+        {
+          "term": "kind",
+          "termEn": "Kubernetes IN Docker (kind)",
+          "definition": "Tool для запуска local Kubernetes cluster в Docker контейнерах (node = docker container). Использует kubeadm под капотом. Команды: kind create cluster (одно-нодовый по умолчанию), kind create cluster --config (multi-node, port-mappings, registries), kind get clusters, kind delete cluster, kind load docker-image (загрузить локальный image в cluster без registry). Идеально для local dev и CI (faster чем minikube для большинства). Alternatives: minikube (VM-based, multi-driver), k3d (K3s в Docker), Docker Desktop K8s.",
+          "example": "kind create cluster --name dev --image kindest/node:v1.35.0\n# Multi-node config\ncat <<EOF | kind create cluster --config=-\nkind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n- role: worker\n- role: worker\nEOF\n# Load local image\ndocker build -t myapp:dev .\nkind load docker-image myapp:dev --name dev",
+          "relatedLessons": [
+            { "title": "Environment setup", "slug": "03-kubectl-api/05-environment-setup" }
+          ]
+        },
+        {
+          "term": "killer.sh",
+          "termEn": "Killer Shell",
+          "definition": "Платформа практических экзаменов и simulator'ов CKAD/CKA/CKS. Входит в стоимость экзамена CNCF — даёт 2 попытки полного simulator (36 часов session). Simulator идентичен реальному экзамену по UI (Linux Foundation), но СЛОЖНЕЕ по контенту (20-25 заданий vs ~15-20 на реальном). Включает: примеры YAML генерации, troubleshooting, kubectl forensics, RBAC tasks, debugging. Прохождение simulator'а на 100% = почти гарантированный pass реального. Стратегия: первая попытка без таймера (учиться), вторая — с таймером (тренировка темпа).",
+          "example": "# Запуск simulator\n# https://killer.sh — login через Linux Foundation\n# Click 'Start' — получаешь 36-часовое окно\n# В нём — 120-минутный simulator, можно перезапускать\n# UI идентичен реальному экзамену:\n# - Терминал Linux\n# - Firefox для docs (kubernetes.io)\n# - Notepad",
+          "relatedLessons": [
+            { "title": "killer.sh strategy", "slug": "20-ckad-exam/05-killer-sh-strategy" }
+          ]
+        }
+      ]
+    }
+  ]
+}

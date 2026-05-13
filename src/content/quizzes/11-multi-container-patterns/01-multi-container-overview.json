@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "11-multi-container-patterns/01-multi-container-overview",
+  "moduleId": "11-multi-container-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m11-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m11-01-q1",
+      "type": "multiple-choice",
+      "question": "Какой Linux namespace по умолчанию делят все контейнеры в одном Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "MNT namespace — общая файловая система."
+        },
+        {
+          "id": "b",
+          "text": "PID namespace — общий список процессов."
+        },
+        {
+          "id": "c",
+          "text": "Network namespace — общий Pod IP, localhost между контейнерами, общие порты."
+        },
+        {
+          "id": "d",
+          "text": "User namespace — общие UID/GID."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Network namespace shared по умолчанию: один Pod IP, контейнеры видят друг друга по localhost, конфликтуют по портам. IPC namespace также shared. MNT namespace — отдельный (обмен через volumes). PID namespace по умолчанию отдельный, можно включить через shareProcessNamespace: true.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-01-q2",
+      "type": "multiple-choice",
+      "question": "Frontend и backend, общающиеся между собой по HTTP. Куда их поместить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Один Pod с двумя containers — они tightly coupled."
+        },
+        {
+          "id": "b",
+          "text": "Один Pod с одним initContainer (frontend) и одним main container (backend)."
+        },
+        {
+          "id": "c",
+          "text": "Разные Deployments + Services — они независимы по lifecycle и могут масштабироваться отдельно."
+        },
+        {
+          "id": "d",
+          "text": "Один Pod с shareProcessNamespace: true."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Frontend и backend независимы: разные образы, разные rolling updates, должны масштабироваться отдельно. Multi-container Pod — только для tightly coupled процессов (sidecar к main, init к main). Положив их в один Pod, вы привязываете количество реплик друг к другу и теряете независимый rollout.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-01-q3",
+      "type": "multiple-choice",
+      "question": "Чем sidecar containers GA (GA v1.33) отличается от классического sidecar в spec.containers?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Никак, это разные названия одного механизма."
+        },
+        {
+          "id": "b",
+          "text": "Sidecar GA — это container в spec.initContainers с restartPolicy: Always; kubelet гарантирует старт до main, ждёт startupProbe sidecar, останавливает sidecars после main exit. Классический — просто рядом, без lifecycle awareness."
+        },
+        {
+          "id": "c",
+          "text": "Sidecar GA — это отдельный API kind: SidecarContainer."
+        },
+        {
+          "id": "d",
+          "text": "Sidecar GA автоматически инжектируется webhook'ом, классический пишется руками."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Sidecar GA — container в spec.initContainers с restartPolicy: Always. kubelet: (1) стартует до main, (2) ждёт startupProbe, (3) при завершении main посылает SIGTERM в sidecars (решает Job problem), (4) restarts по restartPolicy: Always. Классический sidecar (spec.containers рядом) — параллельный старт без ordering, lifecycle проблемы.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-01-q4",
+      "type": "true-false",
+      "question": "PID namespace shared между всеми контейнерами Pod по умолчанию.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "По умолчанию PID namespace в Pod отдельный для каждого контейнера. Чтобы они видели процессы друг друга — нужно поле spec.shareProcessNamespace: true. Shared по умолчанию: network namespace, IPC namespace, UTS (hostname). MNT и PID — отдельные.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-01-q5",
+      "type": "multiple-choice",
+      "question": "Какие 4 классических multi-container Pod паттерна?",
+      "options": [
+        {
+          "id": "a",
+          "text": "ConfigMap, Secret, Volume, NetworkPolicy."
+        },
+        {
+          "id": "b",
+          "text": "Init, Sidecar, Adapter, Ambassador."
+        },
+        {
+          "id": "c",
+          "text": "Deployment, StatefulSet, DaemonSet, Job."
+        },
+        {
+          "id": "d",
+          "text": "Service, Ingress, NetworkPolicy, Gateway."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Init (setup до main), Sidecar (дополнение main), Adapter (transform output), Ambassador (proxy outbound). С v1.29 sidecar/adapter/ambassador синтаксически унифицированы — initContainer + restartPolicy: Always. Init — отдельный механизм (без restartPolicy, sequential до main).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

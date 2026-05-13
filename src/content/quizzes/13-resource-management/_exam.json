@@ -1,0 +1,252 @@
+{
+  "moduleId": "13-resource-management",
+  "_meta": {
+    "idPrefix": "k8s-m13-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m13-exam-q1",
+      "type": "multiple-choice",
+      "question": "Pod c requests.cpu=100m, limits.cpu=2000m. На node 4 свободных vCPU. App пытается съесть 3 ядра. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Throttling до 100m (request)."
+        },
+        {
+          "id": "b",
+          "text": "OOMKilled."
+        },
+        {
+          "id": "c",
+          "text": "Получит 2 ядра — упрётся в CPU limit, CFS throttling срежет до 2000m. Остальные 1-2 свободных ядра не использует."
+        },
+        {
+          "id": "d",
+          "text": "Получит 3 ядра, потому что limit опционален."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "CPU request — для scheduler, в runtime регулирует только compete (CPU shares). Limit — hard cap через cpu.max в cgroup. App может burst-нуть выше request, но строго до limit. С limit 2000m и попыткой 3 ядра — kernel CFS throttling приостановит процесс, реальное потребление ровно 2 ядра. Никаких errors, только latency растёт. Свободные ядра остаются неиспользованными — это аргумент против CPU limits для большинства workloads.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod c одним container, requests==limits для CPU и memory. Какой QoS class?",
+      "options": [
+        {
+          "id": "a",
+          "text": "BestEffort."
+        },
+        {
+          "id": "b",
+          "text": "Burstable."
+        },
+        {
+          "id": "c",
+          "text": "Guaranteed."
+        },
+        {
+          "id": "d",
+          "text": "Зависит от scheduler."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Guaranteed: для каждого container в Pod requests == limits для обоих CPU и memory (или указаны только limits — kubelet проставит requests=limits). Имеет oom_score_adj -997, evict-ится последним, при cpuManagerPolicy=static с integer CPU получает pinned vCPU.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-exam-q3",
+      "type": "true-false",
+      "question": "Pod без resources блока становится BestEffort и при memory pressure будет evicted первым.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Pod без resources = BestEffort = oom_score_adj 1000 = первый в очереди на eviction под memory pressure и первый кандидат на OOM kill при system OOM. В production BestEffort приемлем только для коротких jobs или debug Pods, никогда для пользовательских workloads.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-exam-q4",
+      "type": "multiple-choice",
+      "question": "В namespace создан LimitRange с defaultRequest cpu=100m, и ResourceQuota с requests.cpu=10. Pod создаётся без resources блока. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Admission rejected — нет явного request."
+        },
+        {
+          "id": "b",
+          "text": "LimitRanger подставит requests.cpu=100m (мутация), затем ResourceQuota проверит сумму. Если used+100m <= 10 — Pod создаётся. Без LimitRange — был бы rejected."
+        },
+        {
+          "id": "c",
+          "text": "Pod создастся, но не учтётся в quota."
+        },
+        {
+          "id": "d",
+          "text": "ResourceQuota автоматически создаст requests."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Канонический паттерн LimitRange + ResourceQuota: LimitRanger мутирует Pod на admission, подставляет defaults; ResourceQuota валидирует. Без LimitRange ResourceQuota делает namespace недружелюбным (любая ошибка с resources = rejection). С LimitRange команды могут писать Pods без resources, дефолты подставятся прозрачно.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-exam-q5",
+      "type": "multiple-choice",
+      "question": "kubectl describe pod показывает Last State: Terminated, Reason: OOMKilled, Exit Code 137. Что произошло на уровне kernel?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod деактивирован API-сервером."
+        },
+        {
+          "id": "b",
+          "text": "kubelet вызвал API exit на container."
+        },
+        {
+          "id": "c",
+          "text": "Memory cgroup container достиг memory.max. Kernel OOM killer выбрал victim в этой cgroup (по oom_score), отправил SIGKILL (signal 9). Container exit 128+9=137. SIGKILL не перехватывается — никакого graceful shutdown."
+        },
+        {
+          "id": "d",
+          "text": "Process сам вызвал exit(137)."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "OOMKilled — это всегда kernel SIGKILL внутри cgroup. App не может узнать о приближении к лимиту и сделать graceful shutdown — SIGKILL не перехватывается. Это означает потерю in-memory state, потерю batched writes, обрыв активных соединений. На CKAD: exit 137 + reason OOMKilled = классическая memory pressure внутри container.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-exam-q6",
+      "type": "multiple-choice",
+      "question": "Pod в Pending 10 минут. kubectl describe pod показывает FailedScheduling: '0/3 nodes available: 3 Insufficient cpu'. Решение?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl rollout restart deployment."
+        },
+        {
+          "id": "b",
+          "text": "Удалить Pod, scheduler попробует снова."
+        },
+        {
+          "id": "c",
+          "text": "Либо уменьшить requests.cpu в spec, либо добавить ёмкость (новый node), либо проверить, не забит ли cluster overcommit-нутыми requests (kubectl describe nodes — Allocated Resources). Часто причина — реалистичная нагрузка ниже request, и в namespace пора пересмотреть requests."
+        },
+        {
+          "id": "d",
+          "text": "kubectl patch node — увеличить Allocatable."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Реальная причина — sum requests всех Pods на nodes близко к Allocatable. Решения по убыванию популярности: пересмотреть requests (часто завышены), добавить node, использовать cluster autoscaler. kubectl describe nodes показывает Allocated Resources в процентах — если 100% — пора. Patch Allocatable не работает (это вычисляется из capacity).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-exam-q7",
+      "type": "true-false",
+      "question": "Eviction (Pod помечается reason=Evicted) и OOMKilled — это разные механизмы.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Разные. OOMKilled — kernel SIGKILL процесса в cgroup container, когда упёрся в memory.max этого container. Container exit 137, Pod рестартует. Evicted — kubelet выселяет Pod, когда у всего node заканчиваются ресурсы (eviction signal превысил threshold). Pod помечается Failed, controller пересоздаёт на другом node. Pod может быть evicted даже не выходя за свой limit — если другие Pods на node устроили pressure.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-exam-q8",
+      "type": "multiple-choice",
+      "question": "В LimitRange задан maxLimitRequestRatio для memory = 2. Container указал requests.memory=128Mi, limits.memory=512Mi. Допустят ли admission?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да, оба значения внутри 1Gi."
+        },
+        {
+          "id": "b",
+          "text": "Нет: 512/128 = 4 > 2. Admission rejected. Чтобы пройти — поднять request до 256Mi (ratio 2) или опустить limit до 256Mi."
+        },
+        {
+          "id": "c",
+          "text": "Да, ratio применяется только к CPU."
+        },
+        {
+          "id": "d",
+          "text": "Зависит от QoS."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "maxLimitRequestRatio проверяет limit/request <= ratio для каждого ресурса отдельно. 512/128 = 4, что больше 2 → rejected. Защищает от больших разрывов между гарантией и максимумом, которые позволяют 'обмануть scheduler' (получить место под маленький request, потом съесть многократно больше).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-exam-q9",
+      "type": "multiple-choice",
+      "question": "В namespace создан ResourceQuota со scope=PriorityClass, scopeSelector matches priorityClassName=high, hard requests.cpu=100. Pod с priorityClassName=high требует requests.cpu=10. Quota used уже 95. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod создастся, used=105 > hard 100, потом упадёт."
+        },
+        {
+          "id": "b",
+          "text": "Admission rejected: 95+10=105 > 100. Pod не создаётся даже если он high priority."
+        },
+        {
+          "id": "c",
+          "text": "Pod создастся, но scheduler препятствует."
+        },
+        {
+          "id": "d",
+          "text": "ResourceQuota игнорируется для high priority."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PriorityClass scope сужает применимость quota — но не отключает её. Эта quota считает ТОЛЬКО Pods priorityClassName=high. used 95 + new 10 = 105 > 100 → rejected. Это паттерн: 'для high priority workloads суммарно не больше X CPU'. Pod с другим priorityClass прошёл бы (другая или отсутствующая quota).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-exam-q10",
+      "type": "multiple-choice",
+      "question": "CKAD task: в namespace ckad создать LimitRange с defaultRequest cpu=50m memory=64Mi, default cpu=200m memory=128Mi, max memory=512Mi. И ResourceQuota с requests.cpu=2 requests.memory=2Gi pods=10. Проверить, что Pod без resources создаётся и считается. Минимальные команды?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl create namespace ckad; kubectl apply -f limitrange.yaml -n ckad; kubectl apply -f resourcequota.yaml -n ckad; kubectl run test --image=nginx -n ckad; kubectl describe quota -n ckad; kubectl get pod test -n ckad -o jsonpath='{.spec.containers[0].resources}'"
+        },
+        {
+          "id": "b",
+          "text": "kubectl edit namespace ckad — добавить quota inline."
+        },
+        {
+          "id": "c",
+          "text": "Достаточно создать только ResourceQuota."
+        },
+        {
+          "id": "d",
+          "text": "ResourceQuota и LimitRange несовместимы."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Канонический CKAD workflow: создать оба объекта в namespace, применить, создать test Pod без resources — LimitRanger подставит дефолты, ResourceQuota увидит requests и зачтёт в quota. Проверка через describe quota (used / hard) и get pod (resources уже заполнены). Без LimitRange Pod без resources был бы rejected, потому что quota требует requests.cpu и requests.memory.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

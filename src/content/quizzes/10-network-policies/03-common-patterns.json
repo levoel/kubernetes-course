@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "10-network-policies/03-common-patterns",
+  "moduleId": "10-network-policies",
+  "_meta": {
+    "idPrefix": "k8s-m10-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m10-03-q1",
+      "type": "multiple-choice",
+      "question": "Минимальный YAML, чтобы запретить весь ingress trafic в namespace production (deny-all-ingress)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "spec: {podSelector: {}, ingress: []}"
+        },
+        {
+          "id": "b",
+          "text": "spec: {podSelector: {}, policyTypes: [Ingress]} — пустой блок ingress, isolated по входящему, ничего не разрешено."
+        },
+        {
+          "id": "c",
+          "text": "spec: {podSelector: {}, policyTypes: [Egress], egress: []}"
+        },
+        {
+          "id": "d",
+          "text": "spec: {podSelector: {}, denyAll: true}"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "podSelector: {} matches все Pods, policyTypes [Ingress] делает их isolated по входящему. Отсутствие ingress правил означает, что нет разрешённых источников — всё запрещено. Это канонический deny-all-ingress.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-03-q2",
+      "type": "multiple-choice",
+      "question": "Применили default-deny-all (ingress + egress) на namespace. Pods не могут резолвить Service names. Что делать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Удалить default-deny — он несовместим с DNS."
+        },
+        {
+          "id": "b",
+          "text": "Добавить allow-dns-egress NetworkPolicy: egress на UDP/53 (и TCP/53) к Pods k8s-app=kube-dns в namespace kube-system, с правильным namespaceSelector + podSelector AND."
+        },
+        {
+          "id": "c",
+          "text": "Изменить /etc/resolv.conf в каждом Pod, указав внешний DNS."
+        },
+        {
+          "id": "d",
+          "text": "Установить spec.dnsPolicy: HostNetwork."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это #1 проблема CKAD с NetworkPolicy. После deny-all-egress Pods не могут достучаться до CoreDNS на UDP/53 в kube-system. Решение — отдельная allow-policy на DNS. Это всегда первое, что добавляют после deny-all.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-03-q3",
+      "type": "true-false",
+      "question": "ingress: - {} (список с одним пустым rule) разрешает весь входящий трафик для matched Pods.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Пустой rule {} означает 'нет ограничений ни по from, ни по ports' — то есть любой источник и любой порт разрешён. Используется для override deny-all для конкретного Pod (например, public gateway).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-03-q4",
+      "type": "multiple-choice",
+      "question": "Pod web должен достучаться до Pod postgres :5432. Default-deny-egress включён. Сколько и каких policies минимум нужно?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Одна — ingress на postgres от web:5432."
+        },
+        {
+          "id": "b",
+          "text": "Минимум две: ingress policy на postgres (от web:5432) И egress policy на web (к postgres:5432 + DNS к kube-dns:53/UDP)."
+        },
+        {
+          "id": "c",
+          "text": "Три: ingress, egress, и отдельная для DNS."
+        },
+        {
+          "id": "d",
+          "text": "Достаточно поменять default-deny на allow-egress для namespace."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "При двусторонней isolation нужны policies с обеих сторон: ingress на target и egress на source. Плюс egress на DNS — без него name resolution не работает. Egress policy на web должна включать оба flows в одной policy (несколько rules в egress блоке).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-03-q5",
+      "type": "multiple-choice",
+      "question": "Какой ipBlock egress правильно разрешает Internet, но запрещает доступ к метаданным AWS (169.254.169.254)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "cidr: 169.254.169.254/32 с allow: true"
+        },
+        {
+          "id": "b",
+          "text": "cidr: 0.0.0.0/0, except: [169.254.169.254/32] — разрешает всё кроме метаданных"
+        },
+        {
+          "id": "c",
+          "text": "cidr: 0.0.0.0/0 + namespaceSelector: {}"
+        },
+        {
+          "id": "d",
+          "text": "cidr: 0.0.0.0/0 без except — except не поддерживается"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "0.0.0.0/0 разрешает все IPv4, except вычитает указанные подсети. 169.254.169.254/32 — IMDS AWS, частая SSRF мишень, hardening включает это в except. В production обычно также исключают приватные диапазоны (10/8, 172.16/12, 192.168/16).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

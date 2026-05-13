@@ -1,0 +1,71 @@
+{
+  "lessonSlug": "02-architecture/02-kube-apiserver",
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-02" },
+  "questions": [
+    {
+      "id": "k8s-m02-02-q1",
+      "type": "multiple-choice",
+      "question": "Что произойдёт, если клиент откроет watch без resourceVersion (или с resourceVersion=0) после LIST?",
+      "options": [
+        {"id": "a", "text": "kube-apiserver вернёт ошибку 400 Bad Request — resourceVersion обязателен для watch"},
+        {"id": "b", "text": "Сервер начнёт стримить все объекты заново как ADDED-events и продолжит с текущих изменений, что создаёт race condition с предыдущим LIST"},
+        {"id": "c", "text": "Watch будет работать корректно — сервер автоматически использует resourceVersion из последнего LIST"},
+        {"id": "d", "text": "Сервер пошлёт только DELETED events до восстановления соединения"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Без resourceVersion (или с resourceVersion=0) apiserver шлёт все существующие объекты как ADDED events, потом продолжает с текущих изменений. Это создаёт race condition: между моментом LIST и моментом начала WATCH могут происходить изменения, и клиент не увидит их (видел LIST, потом видит свежий снапшот через ADDED, события в промежутке потеряны). Правильный паттерн в client-go SDK informer-ах — LIST → читаем последний resourceVersion → WATCH с этим resourceVersion. Это гарантирует continuity без gap.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-02-q2",
+      "type": "true-false",
+      "question": "ServiceAccount JWT токены в современном Kubernetes (v1.21+) короткоживущие (bound projected tokens) и автоматически инвалидируются при удалении Pod-а.",
+      "correctAnswer": true,
+      "explanation": "Верно. С v1.21+ default — bound projected tokens. Они подписаны kube-apiserver, имеют exp (по умолчанию 1 час), и привязаны к конкретному Pod-у через kubernetes.io.pod.uid в claims. Если Pod удалён или вышел из строя — токен невалиден, даже если ещё не expired. kubelet автоматически ротирует токен в /var/run/secrets/kubernetes.io/serviceaccount/token до истечения. Старые long-lived токены, хранившиеся в Secret-объектах с annotation kubernetes.io/service-account-token — deprecated и в новых релизах не создаются автоматически.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-02-q3",
+      "type": "multiple-choice",
+      "question": "В каком порядке выполняется admission control pipeline для нового объекта?",
+      "options": [
+        {"id": "a", "text": "Authentication → Authorization → Validating admission → Mutating admission → Schema validation → Put в etcd"},
+        {"id": "b", "text": "Authentication → Authorization → Mutating admission → Schema validation → Validating admission → Put в etcd"},
+        {"id": "c", "text": "Authentication → Authorization → Schema validation → Mutating admission → Validating admission → Put в etcd"},
+        {"id": "d", "text": "Authentication → Mutating admission → Validating admission → Authorization → Schema validation → Put в etcd"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный порядок: AuthN → AuthZ → Mutating admission (могут модифицировать объект — например, sidecar injection) → Schema validation (проверка против OpenAPI schema после всех mutations) → Validating admission (только allow/deny, не модифицируют) → Put в etcd. Mutating должно идти до validating, потому что после mutations нужно проверить, что итоговый объект всё ещё валиден. Validating работают параллельно (порядок не важен), mutating — последовательно (каждый видит результат предыдущих).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-02-q4",
+      "type": "multiple-choice",
+      "question": "Что произойдёт с кластером, если в admission webhook ValidatingWebhookConfiguration установлен failurePolicy: Fail и webhook сервис недоступен?",
+      "options": [
+        {"id": "a", "text": "kube-apiserver автоматически переключается на failurePolicy: Ignore через 30 секунд"},
+        {"id": "b", "text": "Все запросы, попадающие под rules webhook-а, отклоняются — это может создать ситуацию, когда нельзя создавать Pod-ы (включая сам webhook deployment)"},
+        {"id": "c", "text": "Запросы продолжают работать — webhook вызывается только при достижении кворума etcd"},
+        {"id": "d", "text": "Запросы только логируются, не блокируются"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "failurePolicy: Fail означает что при недоступности webhook-а запрос отклоняется. Это создаёт классический deadlock-сценарий: если ваш validating webhook упал, и его правила покрывают создание Pod-ов в его собственном namespace — нельзя восстановить webhook, потому что нельзя создать его Pod-ы. Рекомендации: 1) исключить kube-system и namespace самого webhook-а через namespaceSelector; 2) использовать failurePolicy: Ignore для некритичных webhook-ов; 3) для критичных — поднимать webhook в HA с несколькими репликами.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-02-q5",
+      "type": "multiple-choice",
+      "question": "Какой URL соответствует команде `kubectl get deployments -n production`?",
+      "options": [
+        {"id": "a", "text": "GET /api/v1/namespaces/production/deployments"},
+        {"id": "b", "text": "GET /apis/apps/v1/namespaces/production/deployments"},
+        {"id": "c", "text": "GET /apis/extensions/v1beta1/deployments?namespace=production"},
+        {"id": "d", "text": "GET /api/apps/v1/production/deployments"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный URL: GET /apis/apps/v1/namespaces/production/deployments. Deployment принадлежит к apps/v1 API group, поэтому путь /apis/apps/v1/.... Core ресурсы (Pods, Services, ConfigMaps) идут по /api/v1/... (исторический префикс без /apis/). Namespace — это часть URL пути, не query parameter. /apis/extensions/v1beta1/deployments — старый путь, deprecated в v1.16+ и убран в v1.18.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

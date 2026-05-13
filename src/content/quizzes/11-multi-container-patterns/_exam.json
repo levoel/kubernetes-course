@@ -1,0 +1,260 @@
+{
+  "moduleId": "11-multi-container-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m11-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m11-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какой Linux namespace shared между всеми контейнерами Pod по умолчанию?",
+      "options": [
+        {
+          "id": "a",
+          "text": "MNT namespace — общая файловая система."
+        },
+        {
+          "id": "b",
+          "text": "PID namespace — общий список процессов."
+        },
+        {
+          "id": "c",
+          "text": "Network namespace (один Pod IP, localhost между контейнерами, общие порты) и IPC namespace."
+        },
+        {
+          "id": "d",
+          "text": "User namespace — общие UID/GID."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "По умолчанию shared: network, IPC, UTS (hostname). Отдельные: MNT (обмен через volumes), PID (можно включить через shareProcessNamespace: true), User. Network shared — это и есть причина, почему контейнеры в Pod видят друг друга по localhost и конфликтуют по портам.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod с двумя init containers (500Mi и 700Mi memory) и двумя main containers (200Mi и 300Mi). Эффективные resource requests Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "1700Mi — всё суммируется."
+        },
+        {
+          "id": "b",
+          "text": "500Mi — только первый init."
+        },
+        {
+          "id": "c",
+          "text": "700Mi — max(max(500,700), sum(200,300)) = max(700, 500) = 700Mi."
+        },
+        {
+          "id": "d",
+          "text": "500Mi — sum(200,300)."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Effective = max(max(initContainers), sum(containers)) = max(max(500,700), 200+300) = max(700, 500) = 700Mi. Init containers sequential — в любой момент работает один, scheduler берёт max. Main параллельно — суммируются. Sidecar GA отдельная категория: его requests суммируются с main.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-exam-q3",
+      "type": "multiple-choice",
+      "question": "Job с классическим sidecar (fluent-bit в spec.containers) после exit main. Что происходит?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod Completed, Job Completed."
+        },
+        {
+          "id": "b",
+          "text": "Pod в Running вечно, Job в Running вечно — fluent-bit long-running, не завершается, spec.containers содержит Running контейнер. Это Job problem, решается через native sidecar GA (GA v1.33)."
+        },
+        {
+          "id": "c",
+          "text": "Pod Failed."
+        },
+        {
+          "id": "d",
+          "text": "kubelet auto-kills sidecar."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Главная Job problem. Решение в GA v1.33: вынести fluent-bit в spec.initContainers с restartPolicy: Always. Native sidecar — kubelet после exit main посылает SIGTERM в sidecars, Pod Completed, Job Completed. Это центральный killer момент Module 11.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-exam-q4",
+      "type": "true-false",
+      "question": "Native sidecar (GA v1.33) объявляется в spec.initContainers с полем restartPolicy: Always на самом контейнере.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Точная синтаксическая форма sidecar GA: container в spec.initContainers с restartPolicy: Always (это restartPolicy именно контейнера, не Pod). kubelet распознаёт его как sidecar: стартует первым, ждёт startupProbe, при exit main останавливает, restarts по rp Always при падении.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-exam-q5",
+      "type": "multiple-choice",
+      "question": "Init container 'wait-for-db' exit 1. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod удалён, controller recreate."
+        },
+        {
+          "id": "b",
+          "text": "kubelet перезапускает init container по restartPolicy Pod, Pod в Init:Error или Init:CrashLoopBackOff, последующие init и main не стартуют."
+        },
+        {
+          "id": "c",
+          "text": "kubelet пропускает failed init."
+        },
+        {
+          "id": "d",
+          "text": "Pod в Failed без retry."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Failed init блокирует все последующие init и main. kubelet рестартит этот init по restartPolicy Pod (по умолчанию Always). Pod в Init:N/M или Init:Error/Init:CrashLoopBackOff с экспоненциальной задержкой. Ранние, уже завершённые init не перезапускаются.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-exam-q6",
+      "type": "multiple-choice",
+      "question": "Frontend (React app) и backend (Node API) общаются по HTTP. Куда их деплоить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Один Pod, два containers — tightly coupled."
+        },
+        {
+          "id": "b",
+          "text": "Один Pod, backend в initContainers."
+        },
+        {
+          "id": "c",
+          "text": "Разные Deployments + Services — независимы по lifecycle, должны масштабироваться отдельно, разные образы и rolling updates."
+        },
+        {
+          "id": "d",
+          "text": "Один Pod с shareProcessNamespace: true."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Frontend и backend независимы по lifecycle и должны масштабироваться отдельно. Multi-container Pod — для tightly coupled (sidecar к main, не имеет смысла без него). HTTP-общение через Service — нормальный паттерн. Положив в один Pod, вы привязываете количество реплик друг к другу и теряете независимый rolling update.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-exam-q7",
+      "type": "multiple-choice",
+      "question": "Истоция/Linkerd инжектит Envoy proxy в каждый Pod. Какой это паттерн в традиционной классификации?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Init container — Envoy инициализирует mesh."
+        },
+        {
+          "id": "b",
+          "text": "Adapter — Envoy transformирует HTTP в mTLS."
+        },
+        {
+          "id": "c",
+          "text": "Ambassador — Envoy проксирует outbound (и inbound) соединения main app, скрывая сложность mTLS, retries, observability, traffic management."
+        },
+        {
+          "id": "d",
+          "text": "Sidecar — Envoy просто рядом."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Envoy в service mesh — канонический ambassador. App connects на localhost, Envoy handles внешнюю сложность mesh: identity (mTLS), routing, retries, circuit breaking, tracing. С GA v1.33 Envoy инжектится как sidecar GA (initContainer + restartPolicy: Always). Концептуально это ambassador, синтаксически — sidecar GA.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-exam-q8",
+      "type": "multiple-choice",
+      "question": "Vendor binary пишет логи в proprietary text формате. Loki принимает JSON. Лучшее решение?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Изменить vendor binary patch — невозможно, closed source."
+        },
+        {
+          "id": "b",
+          "text": "Парсить на стороне Loki — распределяет логику, сложно поддерживать."
+        },
+        {
+          "id": "c",
+          "text": "Adapter container в Pod: читает proprietary log из shared emptyDir или stdout main, парсит, выдаёт JSON в свой stdout (Loki забирает через node agent) или через HTTP."
+        },
+        {
+          "id": "d",
+          "text": "Игнорировать логи vendor binary."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Канонический adapter use case: преобразование формата без изменения main app. Vendor binary пишет в свой формат, adapter сидит рядом и трансформирует в JSON. С GA v1.33 реализуется как sidecar GA. Парсинг на стороне Loki — антипаттерн: разносит логику, усложняет debug, перегружает централизованный pipeline.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-exam-q9",
+      "type": "multiple-choice",
+      "question": "Что НЕ поддерживают init containers?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Volumes из spec.volumes."
+        },
+        {
+          "id": "b",
+          "text": "Environment variables."
+        },
+        {
+          "id": "c",
+          "text": "Probes (livenessProbe, readinessProbe, startupProbe) — by design, init должен просто завершиться exit 0."
+        },
+        {
+          "id": "d",
+          "text": "Resource requests и limits."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Init containers не поддерживают probes. Это по дизайну: init — короткоживущий процесс, его задача завершиться exit 0, понятия Ready нет. Если ваш init не завершается (например, веб-сервер) — это sidecar (initContainer + restartPolicy: Always), а не init. У sidecar GA probes уже разрешены.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-exam-q10",
+      "type": "multiple-choice",
+      "question": "Pod падает в CrashLoopBackOff. app пишет 'connection refused localhost:15001'. В Pod есть envoy в spec.containers рядом с app. Диагноз и решение?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Network policy блокирует — добавить allow-localhost."
+        },
+        {
+          "id": "b",
+          "text": "Race condition: kubelet стартует app и envoy параллельно (классический sidecar), app быстрее envoy на порт. Решение: вынести envoy в spec.initContainers с restartPolicy: Always и startupProbe — native sidecar GA. kubelet дождётся Ready envoy перед стартом main."
+        },
+        {
+          "id": "c",
+          "text": "DNS issue — добавить ndots: 1."
+        },
+        {
+          "id": "d",
+          "text": "Image pull error — поменять image."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Классическая race condition с классическим sidecar. main app стартует быстрее envoy, делает connect на :15001 → refused → crash → CrashLoopBackOff. Решение — native sidecar GA: envoy в initContainers + restartPolicy: Always + startupProbe. kubelet ждёт Ready envoy и только потом стартует main — race исключён by design.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

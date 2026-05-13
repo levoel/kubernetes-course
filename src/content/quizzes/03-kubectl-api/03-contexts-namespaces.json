@@ -1,0 +1,121 @@
+{
+  "lessonSlug": "03-kubectl-api/03-contexts-namespaces",
+  "moduleId": "03-kubectl-api",
+  "_meta": {
+    "idPrefix": "k8s-m03-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m03-03-q1",
+      "type": "multiple-choice",
+      "question": "На CKAD задача начинается с инструкции `kubectl config use-context k8s`. Вы её пропустили, текущий context — задача №1 cluster. Что произойдёт с вашими ответами на эту задачу?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ничего страшного — у всех задач одинаковая схема, можно делать в любом cluster"
+        },
+        {
+          "id": "b",
+          "text": "Все ваши действия (создание Pod, Service и т.д.) применятся в cluster предыдущей задачи. Текущая задача проверяется автоматически в её cluster — там вашего решения нет. Результат: 0 баллов за задачу + поломанный cluster задачи №1"
+        },
+        {
+          "id": "c",
+          "text": "kubectl выдаст ошибку, что context не совпадает"
+        },
+        {
+          "id": "d",
+          "text": "Экзаменатор увидит и засчитает"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "CKAD-экзамен проводится в одном окружении (одна shell-сессия), но кластеров несколько — 5-8, под разные задачи. Каждая задача начинается с инструкции 'set configuration context: kubectl config use-context <name>'. Это команда, которую нужно реально выполнить ПЕРВЫМ ДЕЙСТВИЕМ. Если пропустили — current-context остался от прошлой задачи, и все ваши kubectl apply создают ресурсы там. Проверочный скрипт CKAD ищет ваше решение в cluster ЭТОЙ задачи — не находит — 0 баллов. Бонус-минус: cluster прошлой задачи теперь содержит лишние объекты, что может сломать другие проверки. Это самая распространённая причина провала CKAD у тех, кто 'знал материал'. Привычка: каждый раз при переключении задачи — use-context первым, потом current-context для проверки. На реальной работе используйте kube-ps1 для индикации context в prompt (на CKAD недоступно), либо явное --context=<name> в скриптах. Не существует риск, который проще исключить — но и нет ошибки дороже.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-03-q2",
+      "type": "multiple-choice",
+      "question": "Pod в namespace `frontend` хочет подключиться к Service `database` в namespace `data`. Какой DNS-name использовать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "database — короткое имя достаточно, CoreDNS сам найдёт"
+        },
+        {
+          "id": "b",
+          "text": "database.data.svc.cluster.local или сокращённо database.data — CoreDNS резолвит cross-namespace только по FQDN или namespace-prefixed формам"
+        },
+        {
+          "id": "c",
+          "text": "data.database — namespace всегда идёт первым"
+        },
+        {
+          "id": "d",
+          "text": "Через external IP database — внутри cluster cross-namespace не работает"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "DNS внутри cluster следует правилу: <service>.<namespace>.svc.cluster.local. Pod в /etc/resolv.conf имеет search domain '<свой-namespace>.svc.cluster.local svc.cluster.local cluster.local' — поэтому короткое имя 'database' резолвится сначала в frontend.svc.cluster.local (свой namespace), там нет такого Service — fail. Чтобы Pod из frontend нашёл Service в data, надо явно указать namespace: 'database.data' (search дополнит до database.data.svc.cluster.local) или полное FQDN 'database.data.svc.cluster.local'. Это сделано умышленно: имена внутри namespace должны быть локальными, а cross-namespace требует явного указания — это защита от случайного обращения не туда. Headless services (например, в StatefulSet) дают доступ к отдельным Pod-ам: 'pod-0.database.data.svc.cluster.local' резолвится в IP конкретного Pod (если он Ready и попадает в Endpoints).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-03-q3",
+      "type": "true-false",
+      "question": "Команда `kubectl delete pv <name>` без указания namespace игнорирует -n флаг и удаляет PersistentVolume глобально — это cluster-scoped ресурс.",
+      "correctAnswer": "true",
+      "explanation": "PersistentVolume — cluster-scoped ресурс (в отличие от PersistentVolumeClaim, который namespace-scoped). kubectl api-resources --namespaced=false покажет это: NAME persistentvolumes APIVERSION v1 NAMESPACED false. Команды для cluster-scoped ресурсов игнорируют -n: kubectl delete pv my-pv -n dev и kubectl delete pv my-pv дают одинаковый результат. Этому есть логика: PV представляет реальный диск, его существование не зависит от namespace; PVC же — заявка на storage, она принадлежит namespace и должна быть scoped. Другие cluster-scoped ресурсы, для которых это так же критично: Node, Namespace, ClusterRole, ClusterRoleBinding, StorageClass, CustomResourceDefinition, IngressClass, PriorityClass. Опасность: при удалении PV без двойной проверки можно потерять данные нескольких namespace одной командой. Особенно если StorageClass с reclaimPolicy=Delete — реальный диск EBS/PD удалится с PV. Правило для прод: delete cluster-scoped ресурсов только после explicit подтверждения и проверки, что никто не использует.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-03-q4",
+      "type": "multiple-choice",
+      "question": "Вы работаете в одном терминале с 3 кластерами одновременно. Какой подход самый безопасный?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl config use-context перед каждой командой, current-context для проверки"
+        },
+        {
+          "id": "b",
+          "text": "Открыть 3 терминала, в каждом use-context на свой cluster"
+        },
+        {
+          "id": "c",
+          "text": "Использовать --context=<name> в каждой команде явно — kubectl --context=eks-prod get pods, kubectl --context=gke-stg apply -f deploy.yaml. current-context может меняться параллельно (другой shell, kubectx), --context гарантирует, что эта конкретная команда пойдёт в нужный cluster"
+        },
+        {
+          "id": "d",
+          "text": "Один cluster — best practice, не работайте с тремя"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Лучший подход для скриптов и одновременной работы — явное указание --context. current-context — глобальная shared state, она может меняться: вы переключили в одном tab, забыли, в другом tab запустили команду, она пошла не туда. --context=<name> на конкретной команде делает её самодостаточной: эта kubectl-команда гарантированно идёт в указанный cluster, независимо от текущего context. Особенно критично для destructive команд: kubectl --context=eks-prod delete deployment ... обязывает прочесть имя context, неявно создаёт второй шанс не сделать в проде то, что собирался сделать в dev. Варианты (a) и (b) тоже валидны, но менее robust: (a) использует mutable state; (b) хороший для интерактивной работы, но в скриптах не подходит. Бонус: можно комбинировать --context= и --namespace=, делая команду полностью самодостаточной. В CI/CD pipelines — only --context, никогда current-context.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-03-q5",
+      "type": "multiple-choice",
+      "question": "kubens переключил вас на namespace `prod`. Что физически изменилось?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Создался новый context"
+        },
+        {
+          "id": "b",
+          "text": "В текущем context kubeconfig обновился namespace: prod — это эквивалент `kubectl config set-context --current --namespace=prod`. Никаких новых cluster/user/context не создавалось. Дальше любая kubectl без -n будет работать в prod"
+        },
+        {
+          "id": "c",
+          "text": "Изменилась env-переменная KUBE_NAMESPACE"
+        },
+        {
+          "id": "d",
+          "text": "kubens поднял свой proxy"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubens — тонкая обёртка над kubectl config set-context --current --namespace=<ns>. Он физически редактирует ~/.kube/config, меняя поле namespace в текущем контексте. Никакого новой инфраструктуры — просто запись в YAML файл. После kubens prod все следующие kubectl-команды без -n будут идти в prod. Побочный эффект: это изменение глобальное для всех терминалов, использующих этот kubeconfig — открыли другой tab, там тоже prod. Это может быть и хорошо (везде синхронно), и плохо (один tab остаётся на проде, забыли, в нём же быстро удалили namespace). Для изоляции лучше создавать отдельные contexts per-namespace (kubectl config set-context prod-app --cluster=... --user=... --namespace=app), или использовать explicit -n в каждой команде на проде. kubens хорош для dev, где переключение между namespaces частое и риск низкий.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

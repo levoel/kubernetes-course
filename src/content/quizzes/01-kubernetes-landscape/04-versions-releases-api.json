@@ -1,0 +1,57 @@
+{
+  "lessonSlug": "01-kubernetes-landscape/04-versions-releases-api",
+  "moduleId": "01-kubernetes-landscape",
+  "_meta": { "idPrefix": "k8s-m01-04" },
+  "questions": [
+    {
+      "id": "k8s-m01-04-q1",
+      "type": "multiple-choice",
+      "question": "Сколько минорных релизов Kubernetes выходит в год и какие версии активно поддерживаются в каждый момент времени?",
+      "options": [
+        { "id": "a", "text": "Два релиза в год; поддерживаются N и N-1" },
+        { "id": "b", "text": "Три релиза в год примерно каждые 4 месяца; активно поддерживаются N, N-1 и N-2 — то есть три минорных одновременно, плюс security patches на ещё одну версию" },
+        { "id": "c", "text": "Четыре релиза в год; поддерживается только текущая минорная версия" },
+        { "id": "d", "text": "Один релиз в год; LTS-модель как у Ubuntu" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Kubernetes выпускает три минорных релиза в год (раньше было четыре, перешли к трём с 2021 года), примерно каждые 4 месяца. В любой момент активно поддерживаются три минорные версии: текущая N, предыдущая N-1, и pre-предыдущая N-2. Каждая получает patches (CVE и bugfixes), но новые features добавляются только в N. С версии v1.19 (август 2020) support window расширен до ~14 месяцев на каждый минорный релиз — раньше было 9 месяцев, что было слишком коротко для энтерпрайз-апдейтов. Параллельно идут три release branches с patch-релизами (v1.X.1, v1.X.2 и т.д.) каждые 2-4 недели. После N-2 версия получает только critical security patches ещё несколько месяцев, потом полностью EOL.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-04-q2",
+      "type": "multiple-choice",
+      "question": "Какой apiVersion правильный для Deployment?",
+      "options": [
+        { "id": "a", "text": "v1 (core group)" },
+        { "id": "b", "text": "extensions/v1beta1" },
+        { "id": "c", "text": "apps/v1" },
+        { "id": "d", "text": "deployment.k8s.io/v1" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Правильный apiVersion для Deployment — apps/v1. Deployment относится к API group apps, и текущая GA версия — v1. Это нужно запомнить точно — на экзамене вы будете писать это десятки раз. Историческая справка: ранее Deployment был в extensions/v1beta1 и apps/v1beta1, оба удалены в Kubernetes v1.16 (август 2019). Если вы видите extensions/v1beta1 или apps/v1beta1 в старых манифестах — это устаревший YAML, не применится на современном кластере, нужно мигрировать через kubectl convert или переписать. (a) v1 без префикса — это core API group: Pod, Service, ConfigMap, Secret, Namespace, Node, PVC. (d) deployment.k8s.io/v1 — несуществующая группа, просто похоже на правду. Подсказка для запоминания: Deployment/ReplicaSet/StatefulSet/DaemonSet — все в apps/v1; Job/CronJob — в batch/v1; Ingress/NetworkPolicy — в networking.k8s.io/v1.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-04-q3",
+      "type": "multiple-choice",
+      "question": "Что означает API в стадии alpha (v1alpha1) с точки зрения production-использования?",
+      "options": [
+        { "id": "a", "text": "API хорошо протестирован, включён по умолчанию, можно использовать в production" },
+        { "id": "b", "text": "API эксперимент, по умолчанию выключен, требует --feature-gates на kube-apiserver и kubelet, может быть удалён в любом релизе без deprecation period, не для production" },
+        { "id": "c", "text": "API уже стабилен, нужен только для совместимости со старыми кластерами" },
+        { "id": "d", "text": "API готов к production, но не получает security patches" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Alpha API — экспериментальный, не предназначен для production. Свойства: (1) по умолчанию ВЫКЛЮЧЕН, требует явного включения через флаг --feature-gates=FeatureName=true на kube-apiserver и (для kubelet-specific фичей) на kubelet; (2) может ломаться между релизами без предупреждения — schema может меняться, поведение тоже; (3) может быть удалён в любом следующем релизе без deprecation period; (4) используется для early feedback от сообщества. Beta API (b1) — хорошо протестирован, schema стабилен, defaults могут меняться; с v1.24 по умолчанию выключен (раньше был включён); поддерживается минимум 9 месяцев или 3 минорных релиза. GA / Stable API (v1) — production-ready, schema заморожен, минимум 12 месяцев warning перед удалением. На CKAD-экзамене вы будете использовать только GA API; alpha и beta вне scope.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-04-q4",
+      "type": "true-false",
+      "question": "Managed Kubernetes сервисы (EKS, GKE, AKS) обычно поддерживают самую свежую upstream-версию K8s в день её релиза, поэтому новые alpha и beta API сразу доступны на managed кластерах.",
+      "correctAnswer": false,
+      "explanation": "Утверждение неверно. Managed Kubernetes сервисы почти всегда отстают от upstream на 1-3 минорных релиза. На май 2026: EKS поддерживает v1.31-1.33 (отставание 2-4 минорных), GKE Regular Channel — v1.32-1.33 (отставание 2-3), GKE Rapid Channel — v1.34-1.35 (свежее, но всё равно с лагом), AKS — v1.31-1.33, DigitalOcean K8s — v1.31-1.33, Yandex Managed K8s — v1.30-1.33. Это значит, что новые GA-фичи доступны на managed кластерах только через несколько месяцев или год после upstream-релиза. Alpha API на managed кластерах вообще практически недоступны — провайдеры не включают --feature-gates для alpha-фичей в production. Beta API в managed появляются с задержкой и могут быть отключены по умолчанию. Стратегия: перед использованием новой фичи всегда проверьте kubectl version и kubectl api-versions на целевом кластере. CKAD-курс использует v1.35 потому что это target экзамена, но в реальной работе вы часто будете на v1.31-1.33 на managed.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

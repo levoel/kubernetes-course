@@ -1,0 +1,144 @@
+{
+  "lessonSlug": "06-configmaps-secrets/_exam",
+  "moduleId": "06-configmaps-secrets",
+  "_meta": {
+    "idPrefix": "k8s-m06-exam",
+    "description": "Module exam: 10 questions across ConfigMap & Secret topics. Use IDs k8s-m06-exam-q1..q10"
+  },
+  "questions": [
+    {
+      "id": "k8s-m06-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какой максимальный размер одного ConfigMap или Secret в Kubernetes, и откуда это ограничение?",
+      "options": [
+        { "id": "a", "text": "64 KB — лимит kubelet" },
+        { "id": "b", "text": "1 MiB — лимит etcd на размер value в kv-store (поэтому Kubernetes валидирует этот размер на API server)" },
+        { "id": "c", "text": "10 MiB — конфигурируется флагом --max-configmap-size" },
+        { "id": "d", "text": "Лимита нет, всё ограничено только pвсей etcd quota" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "1 MiB (1048576 байт) — лимит ConfigMap и Secret. Источник: etcd хранит value как одиночный объект, у него лимит --max-request-bytes (default 1.5 MiB), Kubernetes валидирует ConfigMap/Secret на 1 MiB чтобы был запас на metadata, headers, encryption overhead. Превышение — API server отклоняет с 'Too long: must have at most 1048576 bytes'. Решения для больших данных: разбить на несколько объектов, использовать PVC с pre-baked файлом, init-container скачивает из S3, external config service.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod использует ConfigMap через subPath mount: `mountPath: /etc/app/config.yaml, subPath: config.yaml`. После обновления ConfigMap файл в Pod НЕ обновляется. Какое лучшее решение?",
+      "options": [
+        { "id": "a", "text": "Подождать 5 минут — это normal kubelet sync delay для subPath" },
+        { "id": "b", "text": "subPath отключает auto-update механизм kubelet (bind-mount держит inode). Нужен `kubectl rollout restart deploy/<name>` после каждого изменения CM. Или переделать на mount директории без subPath" },
+        { "id": "c", "text": "Удалить и пересоздать ConfigMap — это форсирует update" },
+        { "id": "d", "text": "Поставить immutable: true на ConfigMap — это включает auto-update" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "subPath — известная ловушка. При subPath kubelet делает bind-mount конкретного inode, который не подменяется при symlink swap (механизм auto-update в обычных volume mount). Файлы остаются старыми навсегда. Два решения: 1) kubectl rollout restart — пересоздаёт Pods, новые при старте читают актуальный CM; 2) Переделать на mount директории (без subPath) — kubelet будет auto-update в течение ~1 минуты. Первый подход проще, второй элегантнее но требует переразметки путей.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-exam-q3",
+      "type": "multiple-choice",
+      "question": "Утверждение: 'Хранение паролей в Kubernetes Secret безопасно, потому что данные base64-encoded.' Корректно?",
+      "options": [
+        { "id": "a", "text": "Корректно — base64 это шифрование с обфускацией ключа" },
+        { "id": "b", "text": "Некорректно. base64 — это кодирование, не шифрование. Декодируется тривиально (echo ... | base64 -d). Реальная защита Secret: encryption at rest на kube-apiserver, RBAC ограничения, audit log, external secret stores (Vault), volume mount вместо env" },
+        { "id": "c", "text": "Корректно для production кластеров с включенным TLS" },
+        { "id": "d", "text": "Некорректно: base64 в Secret deprecated с v1.25" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Главный миф про Secret. base64 — alphabet-to-bytes encoding для совместимости с YAML (поддержка binary content, отсутствие управляющих символов), НЕ шифрование. Декодируется любой программой за миллисекунду. Реальная защита Secret в кластере состоит из 5 слоёв: 1) encryption at rest (--encryption-provider-config на kube-apiserver с AES-CBC/AES-GCM/KMS) — шифрует data перед записью в etcd; 2) RBAC ограничивает кто может get/list secrets с resourceNames для granular access; 3) audit log для compliance; 4) external secret stores (Vault, AWS SM, GCP SM) — секреты не хранятся в кластере вовсе; 5) volume mount вместо env — секрет не виден через ps eww, /proc/environ, не утечёт в Sentry/Datadog crash reports.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-exam-q4",
+      "type": "multiple-choice",
+      "question": "В Pod template Deployment-а добавили `automountServiceAccountToken: false`. Какое это имеет последствие для безопасности и какие Pods НЕ должны это устанавливать?",
+      "options": [
+        { "id": "a", "text": "Pod не сможет получать config из ConfigMap" },
+        { "id": "b", "text": "kubelet не монтирует ServiceAccount JWT по пути /var/run/secrets/kubernetes.io/serviceaccount/. Pods, которые НЕ обращаются к kube-apiserver (большинство app workloads), безопасно его иметь — это уменьшает blast radius при компрометации. Pods которым ОНО нужно: operators, controllers, init-containers с kubectl, любой workload использующий K8s API" },
+        { "id": "c", "text": "Pod автоматически использует cluster-admin привилегии" },
+        { "id": "d", "text": "Pod не сможет общаться с другими Pod через Service" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "automountServiceAccountToken: false убирает JWT-токен SA из Pod. По умолчанию kubelet монтирует projected volume с JWT, который позволяет аутентифицироваться в kube-apiserver. Большинству application Pod (web servers, batch jobs, ML workloads) этот токен НЕ нужен — они работают только со своей логикой, не с K8s API. Если контейнер скомпрометирован, отсутствие токена ограничивает что злоумышленник может сделать: нельзя обращаться к API server чтобы перебрать RBAC и эскалировать. Best practice 'least privilege'. Исключение — Pods, использующие kubernetes-client библиотеки (kubectl, helm operator, custom controllers, ArgoCD/Flux components). Для них токен критичен.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-exam-q5",
+      "type": "multiple-choice",
+      "question": "Какой тип Secret правильный для авторизации kubelet в private container registry?",
+      "options": [
+        { "id": "a", "text": "Opaque с произвольными ключами" },
+        { "id": "b", "text": "kubernetes.io/dockerconfigjson — содержит ключ .dockerconfigjson с base64 docker config.json. Используется через Pod.spec.imagePullSecrets[].name" },
+        { "id": "c", "text": "kubernetes.io/basic-auth с username + password" },
+        { "id": "d", "text": "kubernetes.io/tls — для mTLS с registry" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubernetes.io/dockerconfigjson — единственный правильный тип для imagePullSecrets. Содержит ключ .dockerconfigjson со значением base64 файла config.json (auth credentials registries). kubelet при image pull читает Pod.spec.imagePullSecrets, находит Secret этого типа, использует credentials для registry авторизации. Создание: `kubectl create secret docker-registry NAME --docker-server=... --docker-username=... --docker-password=...`. Можно также привязать к ServiceAccount через `imagePullSecrets` поле SA — все Pods c этим SA автоматически получат pull credentials.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-exam-q6",
+      "type": "multiple-choice",
+      "question": "В Helm-чарте Pod template содержит annotation `checksum/config: {{ ... }}`. Что произойдёт, когда вы измените содержимое ConfigMap и сделаете helm upgrade?",
+      "options": [
+        { "id": "a", "text": "Ничего — Helm не работает с ConfigMap-ами автоматически" },
+        { "id": "b", "text": "Helm рендерит chart, hash CM пересчитывается (новый), значение checksum/config annotation меняется в Pod template, что делает template diff → Deployment автоматически делает rolling update новых Pod-ов с актуальной конфигурацией" },
+        { "id": "c", "text": "Pod помечается tainted и должен быть удалён вручную" },
+        { "id": "d", "text": "Helm создаёт новый ReplicaSet вручную через --recreate-pods флаг" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Defacto-стандарт паттерн в Helm-чартах. checksum/config — это annotation в spec.template.metadata.annotations с SHA256 hash содержимого CM-template. Каждый helm upgrade рендерит chart, hash считается заново. Если CM изменился — hash другой → annotation другая → Pod template hash другой → Deployment видит template diff → создаёт новый ReplicaSet → rolling update. Если CM не менялся — hash тот же, no-op. Это автоматизирует решение проблемы 'env/envFrom не обновляются после CM update': Pod template сам триггерит rollout, никаких ручных rollout restart не нужно.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m06-exam-q7",
+      "type": "true-false",
+      "question": "Pod использует Secret через volume mount без subPath. После kubectl apply изменённого Secret файл в Pod обновится автоматически в течение ~1 минуты, но env var с secretKeyRef обновится только после рестарта Pod.",
+      "correctAnswer": true,
+      "explanation": "Точное описание поведения. Правила обновления для Secret (как и для CM): 1) Volume mount БЕЗ subPath — auto-update через kubelet sync period (~1 минута). kubelet атомарно подменяет symlinks. 2) Volume mount С subPath — НЕ обновляется (bind-mount на inode). 3) env с secretKeyRef — НЕ обновляется (env vars Unix процесса фиксируются в execve). 4) envFrom с secretRef — НЕ обновляется (то же ограничение). Поэтому для критичных секретов: 1) volume mount без subPath для auto-update; 2) Приложение должно либо периодически re-read файл, либо использовать inotify (kubelet атомарно подменяет, inotify сработает); 3) Для env var — обязательно rollout (checksum annotation, versioned naming, или manual rollout restart).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-exam-q8",
+      "type": "multiple-choice",
+      "question": "Команда быстрого создания TLS Secret на CKAD-экзамене?",
+      "options": [
+        { "id": "a", "text": "`kubectl create secret tls web-tls --cert=./tls.crt --key=./tls.key` — создаст Secret типа kubernetes.io/tls с обязательными ключами tls.crt и tls.key" },
+        { "id": "b", "text": "`kubectl create secret generic web-tls --type=tls --from-file=./tls.crt --from-file=./tls.key`" },
+        { "id": "c", "text": "`kubectl create secret tls web-tls --x509=./cert.pem`" },
+        { "id": "d", "text": "Нужно вручную base64-кодировать сертификат и применить YAML — нет imperative команды" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "`kubectl create secret tls NAME --cert=PATH --key=PATH` — нативная команда для TLS Secret. Автоматически создаёт Secret типа kubernetes.io/tls с обязательными ключами tls.crt (содержимое --cert файла) и tls.key (содержимое --key файла). base64 кодирование происходит на стороне kubectl. Используется Ingress (spec.tls.secretName), service mesh, webhook серверами. На CKAD за 5 минут — imperative + dry-run генерирует YAML, который можно отредактировать: `kubectl create secret tls web-tls --cert=./tls.crt --key=./tls.key --dry-run=client -o yaml`.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-exam-q9",
+      "type": "multiple-choice",
+      "question": "В Pod конфигурации указано `envFrom` с двумя ConfigMap-ами и одним Secret. Какой источник побеждает при коллизии имён переменных?",
+      "options": [
+        { "id": "a", "text": "ConfigMap всегда побеждает Secret для безопасности" },
+        { "id": "b", "text": "Последний по порядку источник побеждает. Если порядок в envFrom: [cm1, cm2, secret1] — secret1 перетирает значения из cm1/cm2 при коллизии. env (с явным name) имеет приоритет над envFrom" },
+        { "id": "c", "text": "API server отклонит Pod из-за конфликта" },
+        { "id": "d", "text": "Значения объединяются через concatenation с разделителем :" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правила приоритета при коллизии env vars: 1) envFrom источники обрабатываются по порядку списка; последний побеждает (overrides). 2) env vars с явным `name` имеют приоритет над envFrom, независимо от порядка. Это позволяет 'базовая конфигурация из envFrom + точечные overrides через env'. Например: envFrom: [defaults-cm, env-specific-cm], env: [{name: CRITICAL_VAR, value: hardcoded}]. defaults-cm даёт baseline, env-specific-cm перетирает env-specific values, env даёт абсолютный override. API server не отклоняет коллизии — это нормальный паттерн. Невалидные имена ключей (с дефисами, цифрами в начале) skip-аются с warning event.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-exam-q10",
+      "type": "multiple-choice",
+      "question": "Production best practice для production-grade Secret management включает несколько компонентов. Какой набор минимально достаточен?",
+      "options": [
+        { "id": "a", "text": "Достаточно использовать Secret вместо ConfigMap" },
+        { "id": "b", "text": "1) encryption at rest на kube-apiserver (AES-CBC/AES-GCM/KMS); 2) RBAC ограничения на get/list secrets с resourceNames; 3) audit log для CRUD операций; 4) external Secret stores (Vault, AWS SM) для sensitive data; 5) volume mount вместо env для high-sensitivity Secret; 6) автомount SA token disabled для apps без API access; 7) git репозиторий не содержит plaintext Secret (SOPS, Sealed Secrets, или GitOps + Vault)" },
+        { "id": "c", "text": "Использовать только Helm с автоматическим обновлением" },
+        { "id": "d", "text": "Хранить Secret в кластере с meaningfull именами" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Production-grade Secret management — multi-layered defense: 1) encryption at rest защищает etcd backup от компрометации; 2) RBAC ограничивает blast radius при компрометации credentials; 3) audit log даёт forensics после инцидента (compliance: PCI, SOC2, HIPAA); 4) external stores (Vault, AWS SM, GCP SM) — single source of truth с auto-rotation, dynamic credentials, fine-grained policy; 5) volume mount защищает от exposure через env (Sentry crash reports, /proc/environ); 6) automountServiceAccountToken: false для большинства apps — least privilege; 7) git ne должен содержать plaintext (SOPS encrypts отдельные поля YAML, Sealed Secrets encrypts весь Secret публичным ключом кластера). Только Secret вместо ConfigMap — это базовый уровень, недостаточный для production.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

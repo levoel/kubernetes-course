@@ -1,0 +1,169 @@
+---
+title: "Что такое Kubernetes"
+description: "История от Google Borg к CNCF, концептуальная модель кластера, чем Kubernetes НЕ является"
+order: 1
+difficulty: "beginner"
+estimatedTime: 15
+topics: ["Kubernetes", "Borg", "CNCF", "Architecture overview"]
+---
+
+# Что такое Kubernetes
+
+**Kubernetes** (часто пишут **K8s** — восемь букв между `K` и `s`) — это система оркестрации контейнеров с открытым исходным кодом. В одну строку: вы описываете в YAML, какое состояние приложения хотите видеть в кластере, а Kubernetes непрерывно приводит реальность к этому описанию. Когда узел падает, Kubernetes перезапускает Pod на другом. Когда трафик растёт, Kubernetes масштабирует количество реплик. Когда вы выкатываете новую версию, Kubernetes делает rolling update с проверкой здоровья. Это очень короткий ответ, но он скрывает контролируемую сложность, к которой мы будем возвращаться все 20 модулей курса.
+
+---
+
+## Краткая история: от Borg к Kubernetes
+
+В Google с начала 2000-х работала внутренняя система оркестрации **Borg**. Borg запускал почти все сервисы Google — поиск, Gmail, YouTube — на десятках тысяч машин. Сотрудники, чьи поды (тогда они назывались `allocs`) падали в три часа ночи, начали накапливать опыт: что работает, что нет, какие абстракции масштабируются на 100k узлов, какие нет.
+
+В 2013 году Google запустил преемника — **Omega**, переосмысление Borg с lock-free scheduler и общим оптимистичным state store. Omega так и не стал основной системой production, но дал команде понимание, какую архитектуру стоит публиковать наружу.
+
+В июне 2014 года Google открыл исходный код **Kubernetes** (греч. *kybernetes* — «кормчий», «рулевой»). С самого начала проект был open-source, написан на **Go**, и спроектирован с учётом всех уроков Borg/Omega: декларативная модель (вы описываете *что*, а не *как*), reconcile loops (контроллеры непрерывно сравнивают желаемое и реальное), API-first архитектура (всё проходит через kube-apiserver).
+
+<DiagramContainer title="Эволюция от Borg к Kubernetes" color="indigo">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Borg (~2003)" tooltip="Внутренняя система Google. Закрытый исходный код. Управляет всем продакшеном Google: поиск, Gmail, YouTube. Сотни тысяч задач на десятках тысяч машин. Концепции: jobs, tasks, allocs, machine pools.">
+        Google internal
+      </DataBox>
+      <Arrow direction="right" label="lessons" />
+      <DataBox label="Omega (2013)" tooltip="Преемник Borg с shared-state schedulers и lock-free optimistic concurrency. Внутренний research project, не стал production, но повлиял на архитектуру Kubernetes.">
+        Google research
+      </DataBox>
+      <Arrow direction="right" label="open" />
+      <DataBox label="Kubernetes (2014)" tooltip="Open-source с первого дня. Написан на Go. Декларативная модель, reconcile loops, API-first. В 2015 передан в CNCF как seed project.">
+        K8s v0.1
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+В июле 2015 года вышел Kubernetes v1.0, и в тот же день Google вместе с Linux Foundation объявили о создании **CNCF** (Cloud Native Computing Foundation). Kubernetes стал первым (seed) проектом фонда. В августе 2018 года Kubernetes получил статус **graduated** в CNCF — это высшая зрелость проекта, означающая production-ready использование и устойчивое сообщество поддержки.
+
+Сегодня (на май 2026) Kubernetes — фактический стандарт оркестрации контейнеров. Он работает в каждом крупном облаке как managed-сервис (EKS, GKE, AKS, Yandex MK), в private cloud (OpenShift, Rancher), и на лаптопах разработчиков (kind, minikube, k3d).
+
+---
+
+## Что Kubernetes решает
+
+Представьте, что у вас 200 контейнеров на 30 виртуальных машинах. Без оркестратора вам придётся вручную решать:
+
+- На какой ВМ запустить новый контейнер? У какой больше свободной памяти?
+- Что делать, когда ВМ падает? Кто перезапустит контейнеры на других машинах?
+- Как 10 экземпляров одного сервиса найдут друг друга и balance traffic между собой?
+- Как выкатить новую версию без downtime?
+- Как зафиксировать «должно быть 5 реплик», чтобы система сама держала это число при падениях?
+- Как роллбекнуть деплой, когда что-то пошло не так?
+
+Это и есть оркестрация. Kubernetes реализует её через **декларативную модель**: вы описываете *желаемое состояние* (desired state) в YAML или JSON, отправляете в кластер, и набор **контроллеров** непрерывно сравнивает это с *реальным состоянием* (actual state), внося изменения для устранения разницы. Этот цикл называется **reconcile loop** — он повторяется бесконечно, пока живёт ваш объект.
+
+<Callout type="note">
+Декларативность отличает Kubernetes от bash-скриптов и Ansible-плейбуков. В скрипте вы пишете «сделать X, потом Y». В Kubernetes вы пишете «должно быть 5 реплик такого Pod», и не заботитесь, как именно система этого достигнет — создаст новые, удалит лишние, переместит на другой узел при падении.
+</Callout>
+
+---
+
+## Концептуальная модель кластера
+
+Сначала запомним базовые сущности. Дальше в курсе мы разберём каждую до уровня исходного кода, но сейчас — обзорная карта.
+
+<DiagramContainer title="Уровни абстракции Kubernetes" color="blue">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Cluster" tooltip="Физическая граница: набор машин (узлов), управляемых одним control plane. Один cluster = одно состояние, одна etcd база, одни RBAC-правила.">
+        Кластер
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="состоит из" />
+    <FlowRow>
+      <DataBox label="Control Plane" tooltip="Мозг кластера: kube-apiserver (REST API + watch), etcd (storage), scheduler (выбор узла), controller-manager (reconcile loops). Обычно 3 реплики для HA.">
+        Control plane
+      </DataBox>
+      <DataBox label="Nodes (workers)" tooltip="Машины, где реально запускаются ваши контейнеры. На каждом узле: kubelet (агент K8s), kube-proxy (сетевые правила Services), container runtime (containerd/CRI-O).">
+        Узлы (worker)
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="запускают" />
+    <FlowRow>
+      <DataBox label="Pod" tooltip="Минимальная единица планирования в K8s. Один или несколько контейнеров с общими network namespace и volumes. Pod нельзя переместить — только удалить и создать заново на другом узле.">
+        Pod
+      </DataBox>
+      <DataBox label="Service" tooltip="Стабильный сетевой endpoint (ClusterIP + DNS-имя) поверх непостоянных Pod-ов. Pod-ы умирают и пересоздаются, IP меняются — Service остаётся.">
+        Service
+      </DataBox>
+      <DataBox label="Volume / PVC" tooltip="Хранилище данных, переживающее перезапуск контейнера. PVC (PersistentVolumeClaim) — заявка на storage с нужным размером и режимом доступа.">
+        Storage
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" label="управляются" />
+    <FlowRow>
+      <DataBox label="Workload Resources" tooltip="Высокоуровневые объекты, которые создают и поддерживают Pod-ы. Deployment (stateless), StatefulSet (stateful), DaemonSet (один Pod на узел), Job, CronJob.">
+        Deployment / StatefulSet / DaemonSet / Job
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+Каждый объект в Kubernetes — это запись в etcd (распределённое key-value хранилище), описывающая *желаемое состояние*. Когда вы делаете `kubectl apply -f deployment.yaml`, kubectl отправляет YAML на kube-apiserver, тот валидирует, конвертирует во внутренний формат, и записывает в etcd. Дальше в работу включаются контроллеры — каждый следит за своим типом объектов и приводит реальность к описанию.
+
+Например, при создании Deployment последовательно срабатывают:
+
+1. **Deployment controller** видит новый Deployment и создаёт ReplicaSet.
+2. **ReplicaSet controller** видит, что нужно 3 Pod-а, а есть 0, и создаёт 3 Pod-объекта.
+3. **Scheduler** видит Pod-ы без `spec.nodeName` и подбирает им узлы.
+4. **kubelet** на каждом выбранном узле видит «свой» Pod и просит container runtime его запустить.
+
+Всё это — независимые reconcile loops. Они не вызывают друг друга напрямую — каждый смотрит на состояние в etcd через kube-apiserver и реагирует.
+
+---
+
+## Декларативность против docker-compose
+
+Если вы работали с `docker-compose`, у вас может возникнуть вопрос: разве docker-compose не делает то же самое? Вы описываете сервисы в YAML, запускаете `docker compose up`, получаете контейнеры. Разница принципиальная.
+
+| Аспект | docker-compose | Kubernetes |
+|---|---|---|
+| Имеет state-store | Нет, всё на одной машине | etcd — распределённое хранилище |
+| Reconciliation | Только при `up` | Непрерывно, всегда |
+| Self-healing | Только `restart: always` для контейнера | Полное: упал Pod — пересоздаётся, упал узел — Pod переедет |
+| Multi-host | Нет (Swarm — отдельно) | Изначально multi-host |
+| Service discovery | DNS внутри сети | DNS + Services + Endpoints + headless |
+| Rolling updates | Нет встроенных | Deployment делает это автоматически |
+| Resource scheduling | Нет | Scheduler с фильтрами и приоритетами |
+| API | CLI-only | REST API + watch streams + RBAC |
+
+docker-compose — отличный инструмент для локальной разработки и простых однонодовых развёртываний. Kubernetes — это инфраструктура для production-кластера, где десятки узлов и сотни сервисов должны работать с минимальным human intervention.
+
+---
+
+## Чем Kubernetes НЕ является
+
+Распространённое заблуждение — что Kubernetes делает «всё». Уточним границы:
+
+- **Kubernetes — не PaaS** (Platform-as-a-Service). Он не предоставляет middleware вроде баз данных или message queues. Heroku/Cloud Foundry — PaaS. Kubernetes — фундамент, на котором можно построить PaaS (OpenShift это и делает).
+- **Kubernetes — не serverless**. Lambda/Cloud Run сами решают, когда запускать функцию по событию. Kubernetes запускает то, что вы описали в манифесте. Knative и OpenFaaS добавляют serverless поверх K8s, но это дополнительные слои.
+- **Kubernetes — не container runtime**. Он не запускает контейнеры сам. Этим занимается **containerd**, **CRI-O** или (исторически) Docker shim. Kubernetes говорит с runtime через **CRI** (Container Runtime Interface) — gRPC API.
+- **Kubernetes — не build-система**. Он не собирает образы. Этим занимаются Docker, Buildah, Kaniko, BuildKit. Kubernetes только запускает уже собранные образы из registry.
+- **Kubernetes — не CI/CD**. Он не делает деплой по push в git. Этим занимаются Argo CD, Flux, Jenkins, GitHub Actions — они вызывают Kubernetes API.
+- **Kubernetes — не monitoring**. Он не показывает дашборды и не шлёт алерты. Этим занимаются Prometheus, Grafana, Loki, OpenTelemetry — они работают в Kubernetes как обычные workloads.
+- **Kubernetes — не messaging system**. Kafka, NATS, RabbitMQ — отдельные системы, которые работают в K8s, но не часть его.
+
+Понимание этих границ важно: на CKAD вас не спросят про Kafka tuning, но спросят, как правильно деплоить Kafka StatefulSet с PersistentVolumeClaim и headless Service.
+
+<Callout type="tip">
+Хорошая ментальная модель: Kubernetes — это **операционная система для кластера**. Как Linux абстрагирует процессы и память от железа, так Kubernetes абстрагирует workloads и сети от конкретных машин. Всё остальное — приложения, работающие на этой ОС.
+</Callout>
+
+---
+
+## Что дальше
+
+В следующем уроке посмотрим, когда Kubernetes уместен, а когда — оверкилл. После — формат CKAD-экзамена. Затем — версионирование, релиз-цикл и API-эволюция, чтобы понимать, какие фичи на каком кластере будут работать.
+
+---
+
+<KnowledgeCheck
+  question="Объясните в трёх пунктах, что значит «декларативная модель Kubernetes» и чем она отличается от bash-скрипта."
+  answer="(1) Вы описываете желаемое состояние (например, «5 реплик такого Pod») в YAML и отправляете на kube-apiserver — он сохраняет это в etcd. (2) Набор контроллеров (Deployment controller, ReplicaSet controller, scheduler, kubelet) непрерывно сравнивает желаемое состояние с реальным и инициирует действия для устранения расхождений — это reconcile loop, работающий вечно. (3) Bash-скрипт — императивный: вы пишете шаги «сделай X, потом Y», и если шаг провалится посередине, система останется в промежуточном состоянии. Kubernetes же сам восстанавливается: упал Pod — создаст новый, упал узел — переместит Pod-ы на другие, всё без вмешательства человека, пока в etcd живёт ваше описание желаемого состояния."
+/>

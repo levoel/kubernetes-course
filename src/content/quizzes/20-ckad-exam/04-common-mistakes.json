@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "20-ckad-exam/04-common-mistakes",
+  "moduleId": "20-ckad-exam",
+  "_meta": {
+    "idPrefix": "k8s-m20-04",
+    "description": "Common CKAD mistakes and how to avoid them. IDs: k8s-m20-04-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m20-04-q1",
+      "type": "multiple-choice",
+      "question": "NetworkPolicy с подselector matching app=web, есть egress rule на DNS, но запросы блокируются. Что забыли?",
+      "options": [
+        { "id": "a", "text": "Добавить podSelector в egress rule" },
+        { "id": "b", "text": "policyTypes: [Ingress, Egress] — без явного указания applied только Ingress; egress rule игнорируется" },
+        { "id": "c", "text": "Указать port: 53 в spec" },
+        { "id": "d", "text": "NetworkPolicy всегда требует kube-system namespace" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Самая частая ошибка с NetworkPolicy. Без явного policyTypes: [Ingress, Egress] K8s применяет default policyTypes на основе наличия rules. Если в spec только egress rules — НО без явного указания policyTypes — может примениться [Ingress] по умолчанию, и egress игнорируется. Правило: ВСЕГДА явно указывайте policyTypes в NetworkPolicy. Также для DNS обычно нужен egress на kube-dns в kube-system (UDP+TCP port 53).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-04-q2",
+      "type": "multiple-choice",
+      "question": "Deployment с replicas=3 и PVC accessMode=ReadWriteOnce. Сколько Pod-ов будут Running?",
+      "options": [
+        { "id": "a", "text": "3 — все Pod-ы смогут mount PVC" },
+        { "id": "b", "text": "1 — остальные 2 stuck в Pending с MultiAttachError" },
+        { "id": "c", "text": "0 — Deployment не запустится с RWO PVC" },
+        { "id": "d", "text": "3, но только один сможет писать" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Только один Pod будет Running. RWO PVC может быть attached только к одной ноде одновременно — Pod 1 захватывает PVC на ноде A. Pod 2 и Pod 3 планируются на другие ноды (или ту же), но kubelet не может mount уже attached PVC. Они зависают в Pending с MultiAttachError. Решения: replicas=1, переключиться на ReadWriteMany (NFS/EFS/CephFS), либо StatefulSet с volumeClaimTemplates — каждый Pod получает свой PVC.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-04-q3",
+      "type": "true-false",
+      "question": "ConfigMap mounted с subPath авто-обновляется когда вы изменяете ConfigMap через kubectl edit.",
+      "correctAnswer": false,
+      "explanation": "С subPath ConfigMap mount FIXED при создании контейнера — БЕЗ auto-update. kubelet обновляет файлы ConfigMap mount каждые ~60 секунд только когда subPath НЕ используется. С subPath файл становится snapshot на момент mount. Если нужно auto-update: mount без subPath в директорию (например /etc/config). Если нужен конкретный файл в существующей dir — используйте subPath, но restart Pod после обновления ConfigMap.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-04-q4",
+      "type": "multiple-choice",
+      "question": "На каком уровне SecurityContext указывать capabilities и fsGroup?",
+      "options": [
+        { "id": "a", "text": "Обе на Pod-level" },
+        { "id": "b", "text": "Обе на Container-level" },
+        { "id": "c", "text": "capabilities — Container-level only, fsGroup — Pod-level only" },
+        { "id": "d", "text": "capabilities — Pod-level only, fsGroup — Container-level only" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "capabilities — только Container-level (это атрибут процесса контейнера, Linux capabilities для execve). fsGroup — только Pod-level (атрибут файловой системы Pod-а, применяется ко всем volumes Pod-а). Поля runAsUser/runAsGroup доступны на обоих уровнях — Container override-ит Pod-level. Также Container-level only: allowPrivilegeEscalation, readOnlyRootFilesystem, privileged. Pod-level only: fsGroup, supplementalGroups, seccompProfile.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m20-04-q5",
+      "type": "multiple-choice",
+      "question": "Probe с exec handler: правильный синтаксис команды?",
+      "options": [
+        { "id": "a", "text": "command: 'sh -c cat /tmp/healthy'" },
+        { "id": "b", "text": "command: ['sh', '-c', 'cat /tmp/healthy']" },
+        { "id": "c", "text": "command: 'cat /tmp/healthy'" },
+        { "id": "d", "text": "exec: cat /tmp/healthy" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "exec.command — массив строк, не строка с пробелами. ['sh', '-c', 'cmd'] — правильно. 'sh -c cmd' — создаст Pod без error, но probe будет fail-иться: kubelet передаёт всю строку как один argument команды, нет parsing пробелов. exec — низкоуровневый syscall execve, требует argv array. То же правило для containers.command и containers.args — всегда массивы.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

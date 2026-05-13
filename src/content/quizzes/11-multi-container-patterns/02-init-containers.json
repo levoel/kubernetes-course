@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "11-multi-container-patterns/02-init-containers",
+  "moduleId": "11-multi-container-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m11-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m11-02-q1",
+      "type": "multiple-choice",
+      "question": "Pod имеет 3 init containers по 500Mi памяти каждый и 2 main containers по 200Mi. Сколько памяти резервирует scheduler для Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "1900Mi — суммируется всё."
+        },
+        {
+          "id": "b",
+          "text": "500Mi — max(max(500,500,500), sum(200,200)) = max(500, 400) = 500Mi."
+        },
+        {
+          "id": "c",
+          "text": "400Mi — учитываются только main containers."
+        },
+        {
+          "id": "d",
+          "text": "1500Mi — учитываются только init containers."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Effective Pod request = max(max(initContainers), sum(containers)). Init containers sequential — в любой момент работает только один, scheduler берёт максимум. Main containers параллельно — суммируются. max(max(500,500,500), 200+200) = max(500, 400) = 500Mi.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-02-q2",
+      "type": "multiple-choice",
+      "question": "Init container exit 1. Что делает kubelet и что увидите в kubectl get pods?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubelet удаляет Pod, controller создаёт новый. Status: Pending."
+        },
+        {
+          "id": "b",
+          "text": "kubelet перезапускает init container согласно restartPolicy Pod, Pod в Init:Error или Init:CrashLoopBackOff, main containers не стартуют."
+        },
+        {
+          "id": "c",
+          "text": "kubelet пропускает failed init и стартует следующий. Pod в Running."
+        },
+        {
+          "id": "d",
+          "text": "kubelet возвращает Pod в фазу Pending, retry никогда."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Init containers рестартятся kubelet согласно restartPolicy Pod (по умолчанию Always). Failed init блокирует все последующие init и main. Pod в фазе Init:N/M или Init:Error/Init:CrashLoopBackOff. После нескольких неудач — CrashLoopBackOff с экспоненциальной задержкой. Уже завершившиеся ранние init не перезапускаются.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-02-q3",
+      "type": "true-false",
+      "question": "Init container может иметь livenessProbe.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Init containers не поддерживают никаких probes (liveness, readiness, startup). Это by design: init — короткоживущий, его задача завершиться exit 0, нет понятия Ready. Если упадёт — kubelet рестартанёт по restartPolicy. Если ваш init — long-running, это не init, а sidecar (GA v1.33: initContainer + restartPolicy: Always, у такого probes уже можно).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-02-q4",
+      "type": "multiple-choice",
+      "question": "Как посмотреть логи init container 'wait-for-db' в Pod 'app-1'?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl logs app-1 — без флага, kubectl сам найдёт."
+        },
+        {
+          "id": "b",
+          "text": "kubectl logs app-1 -c wait-for-db — флаг -c указывает имя контейнера, включая init."
+        },
+        {
+          "id": "c",
+          "text": "kubectl logs --init app-1 wait-for-db"
+        },
+        {
+          "id": "d",
+          "text": "kubectl logs app-1 --container-type=init"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl logs -c <container-name>. Без флага -c kubectl показывает логи main containers (или просит уточнить, если их несколько). Логи init container доступны до удаления Pod. После удаления Pod — потеряны (поэтому в production важно центральное логирование).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-02-q5",
+      "type": "multiple-choice",
+      "question": "Сценарий: app не должен запускаться, пока недоступна БД. Как организовать через init container?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Положить app в spec.initContainers — он сам подождёт."
+        },
+        {
+          "id": "b",
+          "text": "initContainer с busybox image, command 'until nc -z db 5432; do sleep 2; done' — exit 0 когда БД доступна, main app стартует после."
+        },
+        {
+          "id": "c",
+          "text": "В app добавить sleep 60 в command."
+        },
+        {
+          "id": "d",
+          "text": "Никак, kubernetes не умеет ждать БД."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Классический init container для wait-for-dependency: busybox/alpine с netcat (nc -z) или curl в цикле until ... do sleep ... done. Init завершается exit 0 когда соединение установлено. Только после этого main стартует. Это надёжнее, чем sleep в app (магическая константа без проверки реальной готовности).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

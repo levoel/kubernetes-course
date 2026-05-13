@@ -1,0 +1,352 @@
+---
+title: "RBAC: Role-Based Access Control"
+description: "RBAC — четыре объекта Role/RoleBinding/ClusterRole/ClusterRoleBinding, verbs, API groups, built-in cluster roles, kubectl auth can-i, типовое CKAD-задание"
+order: 3
+difficulty: "advanced"
+estimatedTime: 28
+topics: ["RBAC", "Role", "RoleBinding", "ClusterRole", "verbs", "API groups", "kubectl auth can-i"]
+---
+
+# RBAC: Role-Based Access Control
+
+**RBAC** отвечает на единственный вопрос: «У этого identity есть право выполнить эту операцию над этим ресурсом?». Identity — User, Group или ServiceAccount; операция — verb (`get`, `list`, `create`, ...); ресурс — `pods`, `deployments`, `secrets` и т.д. Всё остальное — это сочетание четырёх объектов: **Role + RoleBinding** (namespaced) и **ClusterRole + ClusterRoleBinding** (cluster-scoped). На CKAD без RBAC не сдать одну-две задачи из 16; в production без RBAC — кластер не аудит-compliant.
+
+---
+
+## Четыре объекта: scope-матрица
+
+<DiagramContainer title="RBAC objects: namespaced vs cluster-scoped" color="indigo">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="Role" tooltip="Namespaced object. Перечисляет правила (rules) — какие verbs на какие resources разрешены. Действует только в namespace, где создан. Привязывается через RoleBinding в том же namespace.">
+        Role (namespaced)
+      </DataBox>
+      <DataBox label="RoleBinding" tooltip="Namespaced object. Связывает Role (или ClusterRole — см. ниже) с subjects: User, Group, ServiceAccount. Действует только в своём namespace.">
+        RoleBinding (namespaced)
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="ClusterRole" tooltip="Cluster-scoped object. Перечисляет правила для cluster-scoped resources (nodes, persistent volumes, ClusterRoles сами) ИЛИ для namespaced ресурсов с возможностью переиспользования в любом namespace.">
+        ClusterRole (cluster-scoped)
+      </DataBox>
+      <DataBox label="ClusterRoleBinding" tooltip="Cluster-scoped object. Связывает ClusterRole с subjects на уровне всего кластера. Используется для cluster-admin permissions и для cluster-wide read-only ролей.">
+        ClusterRoleBinding (cluster-scoped)
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="комбинация" tooltip="RoleBinding может ссылаться на ClusterRole — это даёт permissions ClusterRole, но ограниченные namespace того RoleBinding. Это паттерн переиспользования: одна ClusterRole 'view' и куча RoleBindings в разных namespaces.">
+        RoleBinding -> ClusterRole = namespace-limited
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+<Callout type="note">
+Ключевая комбинация на CKAD: **RoleBinding может ссылаться на ClusterRole**. Это удобный способ переиспользовать built-in ClusterRoles (`view`, `edit`) на namespace-level. Никакой "доступ ко всему кластеру" от этого не появляется — RoleBinding всё ещё ограничен своим namespace.
+</Callout>
+
+---
+
+## Role: что в spec
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: default
+  name: pod-reader
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  resourceNames: ["my-app"]
+  verbs: ["get", "patch"]
+```
+
+Структура `rules` — это **список независимых правил**, объединённых OR (permissions аддитивны):
+
+- **apiGroups** — список API groups. `""` (пустая строка) — это core API group (Pods, Services, ConfigMaps, Nodes). Другие группы: `apps` (Deployment, StatefulSet), `batch` (Job, CronJob), `networking.k8s.io` (Ingress, NetworkPolicy), `rbac.authorization.k8s.io`, `policy` и т.д.
+- **resources** — типы ресурсов. Plural в lower-case: `pods`, не `Pod`. Подресурсы через слэш: `pods/log` (логи), `pods/exec` (exec), `pods/portforward`.
+- **verbs** — действия. `get`, `list`, `watch`, `create`, `update`, `patch`, `delete`, `deletecollection`, `*` (все).
+- **resourceNames** — опционально, ограничить правило конкретными именами ресурсов. Например, разрешить `patch` только Deployment `my-app`, а не любой.
+
+<Callout type="warning">
+`resourceNames` работает только для verbs, которые **указывают имя**: get, update, patch, delete. Для list/watch/create resourceNames бесполезен — list возвращает всё, что разрешено по другим правилам.
+</Callout>
+
+---
+
+## Verbs: список и tricky cases
+
+<DiagramContainer title="RBAC verbs" color="amber">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="read" tooltip="get — получить один объект по имени. list — получить все объекты в scope. watch — long-poll API на изменения. Для view ClusterRole — это эти три verb на большинство ресурсов.">
+        get, list, watch
+      </DataBox>
+      <DataBox label="write" tooltip="create — создать новый объект. update — full update (PUT). patch — частичный update (PATCH, strategic merge или JSON patch). delete — удалить один. deletecollection — удалить все по селектору.">
+        create, update, patch, delete, deletecollection
+      </DataBox>
+      <DataBox label="all" tooltip="* — все verbs. Используется в admin ClusterRoles. Анти-паттерн в namespace Role — обычно явно указывайте verbs.">
+        *
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="non-resource" tooltip="Special non-resource URLs: /healthz, /metrics, /version, /api. Для них используется nonResourceURLs вместо resources. Применимо только в ClusterRole.">
+        nonResourceURLs (только ClusterRole)
+      </DataBox>
+      <DataBox label="custom" tooltip="Некоторые resources имеют дополнительные verbs: pods/exec — verb 'create' на ресурс pods/exec; bind на ClusterRole; use на PodSecurityPolicy (deprecated); impersonate на users/groups/serviceaccounts.">
+        bind, escalate, impersonate, exec
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+<Callout type="danger">
+Privilege escalation paths: **bind** на ClusterRole позволяет создавать RoleBinding на эту ClusterRole — то есть давать другим её permissions. **escalate** позволяет создавать Roles/ClusterRoles с правами, превышающими ваши собственные (иначе apiserver запрещает). **impersonate** — выполнять запросы от имени другого user/SA. Эти три verbs дают эффективно admin доступ. Никогда не давайте их app-Pods.
+</Callout>
+
+---
+
+## RoleBinding: соединение Role и subjects
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: app-pod-reader
+  namespace: default
+subjects:
+- kind: ServiceAccount
+  name: app-sa
+  namespace: default
+- kind: User
+  name: alice@example.com
+  apiGroup: rbac.authorization.k8s.io
+- kind: Group
+  name: developers
+  apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: pod-reader
+  apiGroup: rbac.authorization.k8s.io
+```
+
+Поля:
+
+- **subjects** — список identities, которым даём permissions. Три типа:
+  - `ServiceAccount` — требует `namespace` (SA — namespaced object).
+  - `User` — внешняя identity, обычно из OIDC/x509-сертификатов. K8s не управляет users.
+  - `Group` — группа identities. Group attribution делает authenticator (OIDC `groups` claim, x509 OU и т.д.).
+- **roleRef** — на какую Role/ClusterRole ссылаемся. `kind` либо `Role`, либо `ClusterRole`. **Поле immutable** — нельзя поменять roleRef после создания, нужно удалить и пересоздать.
+
+<Callout type="note">
+`roleRef` immutable — это защита от accidental privilege escalation. Если бы можно было переключить RoleBinding с маленькой Role на cluster-admin ClusterRole, права subjects вырастали бы без видимого изменения. K8s заставляет удалять и пересоздавать — намного заметнее в audit logs.
+</Callout>
+
+---
+
+## ClusterRole: для чего
+
+Три use-case ClusterRole:
+
+1. **Cluster-scoped ресурсы** — nodes, persistent volumes, storage classes, custom resource definitions. Role их не покрывает.
+2. **Non-resource URLs** — `/healthz`, `/metrics`, `/version`. Только ClusterRole.
+3. **Reusable templates** для namespaced ресурсов — определить «view» один раз, привязать через RoleBinding в множестве namespaces.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-pod-reader
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list"]
+```
+
+Привязка через **ClusterRoleBinding** (cluster-wide) или **RoleBinding** (namespace-limited):
+
+```yaml
+# Вариант 1: cluster-wide — alice видит pods во ВСЕХ namespaces
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: alice-cluster-reader
+subjects:
+- kind: User
+  name: alice
+  apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: cluster-pod-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+# Вариант 2: namespace-limited — alice видит pods ТОЛЬКО в production
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: alice-prod-reader
+  namespace: production
+subjects:
+- kind: User
+  name: alice
+  apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: cluster-pod-reader
+  apiGroup: rbac.authorization.k8s.io
+```
+
+---
+
+## Built-in ClusterRoles
+
+K8s поставляется с несколькими default ClusterRoles:
+
+<DiagramContainer title="Built-in ClusterRoles" color="emerald">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="cluster-admin" tooltip="Superuser, полный доступ ко всему. Verbs: * на * во всех API groups, плюс nonResourceURLs *. Используется ClusterRoleBinding-ом system:masters Group для kubectl admin доступа.">
+        cluster-admin — все права
+      </DataBox>
+      <DataBox label="admin" tooltip="Namespace-scoped admin (через RoleBinding). Может создавать roles/rolebindings внутри namespace. Не может менять resource quotas namespace или сам namespace.">
+        admin — namespace admin
+      </DataBox>
+    </FlowRow>
+    <Arrow direction="down" />
+    <FlowRow>
+      <DataBox label="edit" tooltip="Может read/write большинство namespaced resources, но НЕ может менять roles, rolebindings, serviceaccounts, resource quotas. Удобная роль для разработчиков в dev namespaces.">
+        edit — read/write apps
+      </DataBox>
+      <DataBox label="view" tooltip="Read-only большинства namespaced resources, ИСКЛЮЧАЯ secrets (нельзя читать). Это специально: иначе view-роль = scope для утечки credentials.">
+        view — read-only (без secrets!)
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+<Callout type="warning">
+Killer-момент: **`view` ClusterRole не даёт доступ к Secrets**. Это сделано специально — иначе view был бы способом утечки credentials. Если разработчику нужно читать Secrets — нужна отдельная Role или edit ClusterRole.
+</Callout>
+
+---
+
+## kubectl auth can-i: проверка permissions
+
+```bash
+# Могу я (текущий user) создать Deployment в default?
+kubectl auth can-i create deployments
+
+# Может ли SA app-sa в namespace default создать Pod?
+kubectl auth can-i create pods --as=system:serviceaccount:default:app-sa
+
+# Может ли SA читать Secrets в production?
+kubectl auth can-i list secrets -n production \
+  --as=system:serviceaccount:default:app-sa
+
+# Все мои permissions
+kubectl auth can-i --list
+```
+
+Формат `--as` для SA: `system:serviceaccount:<namespace>:<sa-name>`. Это формат, который apiserver видит при authentication запроса от Pod с этим SA. Это знание встретится на CKAD.
+
+<Callout type="note">
+`kubectl auth can-i --list` — must-know для troubleshooting RBAC. Показывает полный набор разрешений текущего user или указанного через --as. Сразу видно, чего не хватает.
+</Callout>
+
+---
+
+## Типовое CKAD-задание
+
+Шаги, которые встретятся на экзамене:
+
+```bash
+# 1. Создать namespace
+kubectl create namespace devops
+
+# 2. Создать ServiceAccount
+kubectl create serviceaccount deploy-sa -n devops
+
+# 3. Создать Role (можно императивно)
+kubectl create role deploy-manager \
+  --verb=get,list,watch,create,update,patch \
+  --resource=deployments,replicasets \
+  -n devops
+
+# 4. Создать RoleBinding
+kubectl create rolebinding deploy-sa-binding \
+  --role=deploy-manager \
+  --serviceaccount=devops:deploy-sa \
+  -n devops
+
+# 5. Проверить
+kubectl auth can-i create deployments \
+  --as=system:serviceaccount:devops:deploy-sa \
+  -n devops
+# yes
+
+kubectl auth can-i delete deployments \
+  --as=system:serviceaccount:devops:deploy-sa \
+  -n devops
+# no
+
+# 6. Использовать в Pod
+kubectl run app --image=nginx \
+  --overrides='{"spec":{"serviceAccountName":"deploy-sa"}}' \
+  -n devops
+```
+
+На экзамене вместо `kubectl create role` чаще требуют YAML — но логика та же.
+
+---
+
+## Aggregated ClusterRoles
+
+Продвинутая фича: ClusterRole может **агрегировать** правила из других ClusterRoles по labels:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: monitoring
+aggregationRule:
+  clusterRoleSelectors:
+  - matchLabels:
+      rbac.example.com/aggregate-to-monitoring: "true"
+rules: []  # будут заполнены controller'ом
+```
+
+Любой ClusterRole с label `rbac.example.com/aggregate-to-monitoring: "true"` автоматически вольёт свои rules в `monitoring`. Используется built-in `admin`, `edit`, `view` — они агрегируют ClusterRoles, добавляемые operators (Prometheus, Istio).
+
+На CKAD это знать необязательно, но если в задаче встретится `aggregationRule` — не пугаться.
+
+---
+
+<KnowledgeCheck
+  question="Нужно дать ServiceAccount право читать Pods в трёх namespaces (dev, staging, production). Какие объекты создать оптимально?"
+  answer="Создать одну ClusterRole с правилами на Pods (get, list, watch), затем три RoleBinding'а в каждом namespace, ссылающихся на эту ClusterRole. Это паттерн reuse: ClusterRole определяет права один раз, RoleBinding ограничивает scope каждого namespace. Альтернатива (три Role + три RoleBinding) — дублирование."
+/>
+
+<KnowledgeCheck
+  question="Created RoleBinding ссылается на Role pod-reader. Хочется поменять ссылку на ClusterRole admin. kubectl edit прошёл? Что делать?"
+  answer="Не прошёл — roleRef immutable. Это защита от тихого privilege escalation. Решение: kubectl delete rolebinding NAME, затем kubectl create rolebinding NAME с новым roleRef. В GitOps — манифест перезаписывается, оператор сам удаляет/создаёт."
+/>
+
+<KnowledgeCheck
+  question="ServiceAccount app-sa в namespace default привязан к built-in ClusterRole view через RoleBinding. Может ли app-sa прочитать Secret в default namespace?"
+  answer="Нет. Built-in view ClusterRole намеренно исключает Secrets — иначе view был бы способом утечки credentials. Это часто упоминаемая на CKAD деталь. Для чтения Secrets нужна отдельная Role с verbs get/list на resources secrets."
+/>
+
+<KnowledgeCheck
+  question="Как проверить через kubectl, может ли SA monitoring-sa в namespace obs читать Pods во всех namespaces?"
+  answer="kubectl auth can-i list pods -A --as=system:serviceaccount:obs:monitoring-sa. Формат --as для SA — system:serviceaccount:NS:NAME, флаг -A или --all-namespaces проверяет cross-namespace. Если ответ yes — значит SA имеет ClusterRoleBinding на роль с pods get/list/watch. Если yes per-namespace, но no при -A — нужен ClusterRoleBinding."
+/>

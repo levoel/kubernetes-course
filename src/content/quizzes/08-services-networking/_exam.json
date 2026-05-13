@@ -1,0 +1,144 @@
+{
+  "lessonSlug": "08-services-networking/_exam",
+  "moduleId": "08-services-networking",
+  "_meta": {
+    "idPrefix": "k8s-m08-exam",
+    "description": "Module-wide exam: 10 hard questions covering all lessons. IDs: k8s-m08-exam-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m08-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какое из требований network model Kubernetes ЛОЖНО?",
+      "options": [
+        { "id": "a", "text": "Все Pods могут общаться друг с другом без NAT" },
+        { "id": "b", "text": "IP, который Pod видит у себя, равен IP по которому к нему обращаются другие" },
+        { "id": "c", "text": "Service ClusterIP должен быть реальным адресом, привязанным к одному из Pods" },
+        { "id": "d", "text": "Все узлы могут общаться со всеми Pods без NAT" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "ClusterIP — это **виртуальный** IP, НЕ привязанный ни к одному network interface, ни одному Pod. Он существует только в виде правил в netfilter/IPVS/nftables на каждой ноде. Никакой Pod не отвечает на ARP с этим IP. Именно поэтому нельзя пинговать ClusterIP (ICMP не обрабатывается правилами kube-proxy для DNAT). Остальные три варианта — это реальные требования network model: Pod-to-Pod без NAT (a), self-IP = external-IP (b), Node-to-Pod без NAT (d).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-exam-q2",
+      "type": "multiple-choice",
+      "question": "В кластере 5000 Services × 10 endpoints на каждый. kube-proxy в iptables-mode даёт значительный latency на установку TCP-соединений. Что лучшая опция для production migration?",
+      "options": [
+        { "id": "a", "text": "Перейти на IPVS-mode или nftables-mode — оба используют hash table O(1) lookup, масштабируются на тысячи Services. Альтернативно — Cilium с kubeProxyReplacement, реализующим Service routing через eBPF" },
+        { "id": "b", "text": "Уменьшить число replicas каждого Service до 1 — меньше endpoints" },
+        { "id": "c", "text": "Использовать NodePort вместо ClusterIP для большинства Services" },
+        { "id": "d", "text": "Установить меньшие probability в iptables — балансировка станет менее равномерной но быстрее" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "iptables-mode O(N) linear scan — фундаментальное ограничение. Решение: backend с hash-based lookup. **IPVS-mode** использует Linux IPVS subsystem с hash table — O(1). **Nftables-mode** (alpha v1.29, beta v1.31, GA v1.33; на v1.35 — opt-in, default остаётся iptables) использует vmaps — также O(1), с атомарными updates и единым netfilter backend. Альтернатива: **Cilium с kubeProxyReplacement: true** — eBPF-программы реализуют Service routing напрямую в kernel, без iptables вообще, на больших кластерах быстрее всего. Уменьшение replicas не решит — проблема в числе Services. NodePort использует тот же netfilter — не поможет. Уменьшение probability сломает балансировку.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-exam-q3",
+      "type": "multiple-choice",
+      "question": "Pod пишет `curl http://api.production` (а сам в namespace default). Что происходит с DNS resolution?",
+      "options": [
+        { "id": "a", "text": "Не работает — нужно полное FQDN api.production.svc.cluster.local" },
+        { "id": "b", "text": "Резолвер пробует search domains: api.production.default.svc.cluster.local (не нашёл), api.production.svc.cluster.local (нашёл → ClusterIP Service api в namespace production). Это позволяет cross-namespace обращение через короткий путь" },
+        { "id": "c", "text": "Резолвер интерпретирует это как external domain и идёт к 8.8.8.8" },
+        { "id": "d", "text": "Резолвер делает broadcast на все namespaces и берёт первый ответ" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ndots:5 в Pod'е default означает: если меньше 5 точек — сначала search domains. `api.production` — 1 точка. Search domains в default namespace: `default.svc.cluster.local`, `svc.cluster.local`, `cluster.local`. Резолвер пробует `api.production.default.svc.cluster.local` (не Service в default), `api.production.svc.cluster.local` (это Service `api` в namespace `production` — match!), возвращает его ClusterIP. Это и есть стандартный способ cross-namespace discovery: `<service>.<namespace>` работает в любом namespace. Если нужно избежать search domains lookup — использовать FQDN с trailing dot или полный путь.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-exam-q4",
+      "type": "multiple-choice",
+      "question": "В EndpointSlice есть поля `conditions.ready`, `conditions.serving`, `conditions.terminating`. Чем они отличаются и зачем введён `serving`?",
+      "options": [
+        { "id": "a", "text": "Это три синонима — все указывают что Pod работает" },
+        { "id": "b", "text": "`ready` — Pod прошёл readinessProbe (kube-proxy включает в LB pool). `terminating` — Pod в процессе graceful shutdown (получил SIGTERM). `serving` — Pod готов обслуживать соединения, даже если terminating: позволяет терминирующимся Pods доселать in-flight запросы, не теряя их. Это решает race condition при rolling update" },
+        { "id": "c", "text": "`serving` — это readinessProbe, `ready` — startupProbe" },
+        { "id": "d", "text": "`terminating` — означает Pod в Failed state и должен быть удалён" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Старый Endpoints знал только Ready/NotReady. EndpointSlice добавил granular conditions: **ready** — стандартное: probe прошёл, kube-proxy включает в LB. **terminating** — Pod получил DELETE и SIGTERM, идёт graceful shutdown. **serving** — может принимать новые соединения (или обрабатывать существующие). Ключевой кейс: при rolling update Pod получает SIGTERM, ready=false (исключается из новых connections), но он ещё может **дозавершить** in-flight запросы — для этого serving остаётся true пока Pod реально не stop. Это даёт более плавный rollout. kube-proxy в новых версиях учитывает serving для отдельных решений по conntrack.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-exam-q5",
+      "type": "multiple-choice",
+      "question": "При SSH на ноду и `sudo iptables -t nat -L KUBE-SERVICES | grep web` видна цепочка KUBE-SVC-XYZAB. Что внутри неё?",
+      "options": [
+        { "id": "a", "text": "Правила filter table с DROP-ами unwanted трафика" },
+        { "id": "b", "text": "Список правил переходов в KUBE-SEP-* цепочки (по одной на endpoint), с probability-based selection через `statistic mode random probability`. Последнее правило — без probability, забирает остаток" },
+        { "id": "c", "text": "Правила MASQUERADE для outgoing SNAT" },
+        { "id": "d", "text": "Список endpoints с прямыми IP-адресами без цепочек" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Структура iptables-mode kube-proxy: KUBE-SERVICES (главная) → KUBE-SVC-<hash> (одна цепочка на Service) → KUBE-SEP-<hash> (одна цепочка на endpoint). Внутри KUBE-SVC: для N endpoints — N правил переходов на KUBE-SEP-цепочки. Probability formula: первый jump probability=1/N, второй=1/(N-1) от оставшихся, ..., последний без probability (всё остальное). Внутри KUBE-SEP-XXX: правило DNAT на конкретный PodIP:port + (опционально) KUBE-MARK-MASQ для нужных случаев. KUBE-SERVICES сама filter в nat table, не filter table. MASQUERADE — в POSTROUTING, через mark.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-exam-q6",
+      "type": "multiple-choice",
+      "question": "У вас Service `db` ClusterIP, который должен указывать на Postgres вне кластера (RDS). Какие подходы возможны?",
+      "options": [
+        { "id": "a", "text": "Service нельзя направить наружу — только на Pods внутри" },
+        { "id": "b", "text": "Два варианта: (1) ExternalName с externalName: my-db.aws-rds.amazonaws.com — DNS CNAME alias, без ClusterIP и kube-proxy. (2) Service без selector + manual Endpoints с external IP — даёт ClusterIP, kube-proxy DNAT на external адрес (полезно для port mapping)" },
+        { "id": "c", "text": "Создать Pod с hostNetwork, который проксирует на RDS" },
+        { "id": "d", "text": "Через LoadBalancer наоборот — внутрь" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Два валидных подхода. **ExternalName**: чистый DNS-уровень, CoreDNS возвращает CNAME. Плюс: просто, динамично, поддерживает миграцию (потом меняем на нормальный Service). Минус: только DNS, нет port translation, нет proxy. **Service без selector + manual Endpoints**: Service объявляется как обычно (с ClusterIP), но без selector — controller не управляет endpoints. Создаётся отдельный объект `Endpoints` (или EndpointSlice) с `addresses` указывающим на external IP. kube-proxy подхватит и сделает DNAT — даёт ClusterIP, port mapping, может использовать как обычный internal Service. Минус: endpoints управляются вручную или внешним оператором.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-exam-q7",
+      "type": "true-false",
+      "question": "Если использовать externalTrafficPolicy: Local на NodePort Service, source IP клиента сохраняется, но трафик может стать неравномерным (ноды без backends дропают пакеты).",
+      "correctAnswer": true,
+      "explanation": "Это компромисс externalTrafficPolicy: Local. Преимущество: NO SNAT — пакет приходит на backend с исходным source IP клиента. Полезно для access logs, geo-блоков, rate limiting. Недостаток: пакет обрабатывается ТОЛЬКО если на этой ноде есть Ready endpoint. Если нет — DROP. На неравномерных распределениях (одна нода = 1 endpoint, другая = 3) даст неравномерную нагрузку — нода с 3 endpoints получит 3x трафика на endpoint. Cloud LB опрашивает `/healthz` каждой ноды (kube-proxy слушает на 10256), который возвращает 200 только если есть endpoints — ноды без endpoints помечаются unhealthy и LB их пропускает. externalTrafficPolicy: Cluster (default) — наоборот: пакет может уехать на любую ноду, source IP теряется (SNAT), но нагрузка ровная.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-exam-q8",
+      "type": "multiple-choice",
+      "question": "В StatefulSet `redis` с headless service `redis` (clusterIP: None) 3 replicas. Какие DNS-записи создаст CoreDNS?",
+      "options": [
+        { "id": "a", "text": "Только redis.default.svc.cluster.local → один из Pod IPs" },
+        { "id": "b", "text": "redis.default.svc.cluster.local → 3 A-записи (Pod IPs всех 3 replicas), плюс индивидуальные redis-0.redis.default.svc.cluster.local → IP первого Pod, redis-1.redis... → IP второго, redis-2.redis... → IP третьего. Это позволяет адресоваться и группе и конкретному Pod" },
+        { "id": "c", "text": "Только индивидуальные redis-0, redis-1, redis-2 — общая запись не создаётся" },
+        { "id": "d", "text": "Headless service в StatefulSet не работает — нужен ClusterIP" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Headless service + StatefulSet даёт максимальную flexibility в DNS. **Общая запись** `<service>.<namespace>.svc.cluster.local` — A-records на все Pod IPs (как обычный headless). Клиент может получить весь список и балансить сам. **Индивидуальные записи** `<pod-name>.<service-name>.<namespace>.svc.cluster.local` — по одной на каждый Pod, возвращают именно IP этого Pod. Это то, что даёт StatefulSet stable network identity: имя `redis-0.redis` не меняется при пересоздании Pod, только подменяется A-record на новый IP. Применение: примарь/реплика в database clusters (например, `redis-0` — мастер, `redis-1`, `redis-2` — slaves).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-exam-q9",
+      "type": "multiple-choice",
+      "question": "Pod A в namespace `default` пишет `curl http://payments.billing`. Service `payments` существует в namespace `billing`. NetworkPolicy не настроена. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Не пройдёт — без NetworkPolicy cross-namespace запросы блокируются по умолчанию" },
+        { "id": "b", "text": "Пройдёт успешно. Без NetworkPolicies весь трафик разрешён между namespaces. DNS резолвит `payments.billing` → `payments.billing.svc.cluster.local` → ClusterIP Service в `billing` → DNAT на endpoint Pod" },
+        { "id": "c", "text": "Резолвится только если в namespace `default` есть Service `payments.billing`" },
+        { "id": "d", "text": "Pod A автоматически получает service account из namespace `billing`" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "K8s networking по умолчанию **flat — без NetworkPolicies все Pods могут писать всем Pods, даже cross-namespace**. Это часть network model (no NAT, all-to-all). NetworkPolicies это лишь optional filter (об этом в модуле 10). DNS работает прозрачно: search domains в Pod из default namespace включают `default.svc.cluster.local`, `svc.cluster.local`, `cluster.local`. Резолвер пробует `payments.billing.default.svc.cluster.local` (не находит), `payments.billing.svc.cluster.local` (находит — это Service `payments` в ns `billing`), возвращает ClusterIP. Дальше TCP connect, DNAT на endpoint, доставка по CNI. Cross-namespace без NetworkPolicy — обычная история.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-exam-q10",
+      "type": "multiple-choice",
+      "question": "Какое утверждение про связь kube-proxy и Service ClusterIP ТОЧНОЕ?",
+      "options": [
+        { "id": "a", "text": "kube-proxy — это proxy daemon в userspace, через который проходит весь Service-трафик" },
+        { "id": "b", "text": "kube-proxy создаёт виртуальный network interface, на котором висят все ClusterIPs" },
+        { "id": "c", "text": "kube-proxy НЕ обрабатывает пакеты напрямую. Он watch-ит Services и EndpointSlices через apiserver и генерирует правила в kernel netfilter (iptables/nftables) или в IPVS table. Сам forwarding делают kernel-subsystems. Если kube-proxy упал — существующие правила работают, но новые изменения не применятся" },
+        { "id": "d", "text": "kube-proxy запускается только на control plane nodes" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Это критичное понимание. kube-proxy — **синхронизатор**, не **proxy в смысле userspace data-path** (userspace mode был в очень старых K8s, но deprecated). В современных режимах (iptables/IPVS/nftables) kube-proxy: (1) watch-ит apiserver на Services и EndpointSlices, (2) рассчитывает diff к текущему состоянию правил, (3) применяет через iptables-restore / ipvsadm / nft. После этого все пакеты обрабатывает kernel напрямую — kube-proxy в data path НЕ участвует. Это означает: latency не зависит от kube-proxy, он не bottleneck. Но если kube-proxy упал — правила перестанут обновляться, и старые endpoints (удалённые Pods) будут получать трафик, пока он не вернётся. kube-proxy запускается как DaemonSet на ВСЕХ нодах (включая control plane по default).",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "12-probes/05-probe-yaml-examples",
+  "moduleId": "12-probes",
+  "_meta": {
+    "idPrefix": "k8s-m12-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m12-05-q1",
+      "type": "multiple-choice",
+      "question": "CKAD задание: добавить к Deployment 'web' readiness probe на endpoint /health, port 8080, периодически каждые 5 секунд. Где в манифесте размещается probe?",
+      "options": [
+        {
+          "id": "a",
+          "text": "В spec.template.spec — на уровне Pod spec."
+        },
+        {
+          "id": "b",
+          "text": "В spec.template.spec.containers[0] (внутри конкретного контейнера) — readinessProbe идёт рядом с image, resources."
+        },
+        {
+          "id": "c",
+          "text": "В metadata.annotations."
+        },
+        {
+          "id": "d",
+          "text": "В отдельном ресурсе ProbeConfig."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Probes — это per-container настройка. Они идут внутри containers[].livenessProbe / readinessProbe / startupProbe. Типовая ошибка на CKAD — вставить probe на уровне Pod spec, kubelet проигнорирует.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-05-q2",
+      "type": "multiple-choice",
+      "question": "В probe лучше использовать port: 8080 (integer) или port: http (named port из containers.ports)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только integer работает."
+        },
+        {
+          "id": "b",
+          "text": "Named port (http) — лучше. При смене порта меняется только containers.ports[0].containerPort, probes автоматически подхватят. Magic integer 8080 в нескольких местах легко рассинхронизировать."
+        },
+        {
+          "id": "c",
+          "text": "Named port работает только в Service, не в probe."
+        },
+        {
+          "id": "d",
+          "text": "Без разницы."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Named port — single source of truth. Probe и Service могут оба ссылаться по имени. При апгрейде image на новый порт меняется только containers.ports, остальное согласовано.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-05-q3",
+      "type": "true-false",
+      "question": "В exec command: ['pg_isready', '-U', '$POSTGRES_USER'] переменная ${POSTGRES_USER} будет подставлена kubelet-ом.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Каждый элемент array передаётся напрямую процессу как argv — ENV substitution делает shell, не kubelet. Передастся литерально '$POSTGRES_USER'. Нужно: command: ['sh', '-c', 'pg_isready -U \"$POSTGRES_USER\"']. Это та же гилка, что с pipes / redirects.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-05-q4",
+      "type": "multiple-choice",
+      "question": "Batch worker без HTTP endpoint. Какая правильная probe-стратегия?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Не настраивать probes — worker сам разберётся."
+        },
+        {
+          "id": "b",
+          "text": "Heartbeat файл: worker `touch /tmp/healthy` каждые 10 секунд в основном loop. Probe: exec с `find /tmp/healthy -mmin -1 | grep -q .` (файл обновлён в последнюю минуту). Если worker завис — файл не обновляется → fail."
+        },
+        {
+          "id": "c",
+          "text": "Использовать httpGet на 80 порт."
+        },
+        {
+          "id": "d",
+          "text": "tcpSocket на любой порт."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Heartbeat паттерн — стандарт для воркеров. Просто `test -f /tmp/ready` не подходит, потому что файл может существовать у завершённого процесса. Проверка временной метки (mmin) детектирует зависание.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-05-q5",
+      "type": "multiple-choice",
+      "question": "В вашем production app три endpoint: /healthz, /ready, /startup. Какой к какому probe правильно привязать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "/healthz → readiness, /ready → liveness, /startup → startup."
+        },
+        {
+          "id": "b",
+          "text": "/healthz → liveness (только процесс жив), /ready → readiness (готов обслуживать, с критичными deps), /startup → startupProbe (init complete, миграции применены)."
+        },
+        {
+          "id": "c",
+          "text": "Все три endpoint в livenessProbe."
+        },
+        {
+          "id": "d",
+          "text": "Endpoint имена не важны, можно любые."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Конвенция: /healthz — самый простой, in-process only, для liveness (FAIL → restart, поэтому максимально консервативно). /ready — с direct deps, для readiness (FAIL → out of Endpoints). /startup — для startupProbe, часто строже /ready (например, проверяет, что миграции БД применены). Стандарт пришёл из Google SRE.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

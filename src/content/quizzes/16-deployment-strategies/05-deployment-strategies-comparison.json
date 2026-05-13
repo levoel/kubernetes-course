@@ -1,0 +1,80 @@
+{
+  "lessonSlug": "16-deployment-strategies/05-deployment-strategies-comparison",
+  "moduleId": "16-deployment-strategies",
+  "_meta": {
+    "idPrefix": "k8s-m16-05",
+    "description": "Use IDs: k8s-m16-05-q1, k8s-m16-05-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m16-05-q1",
+      "type": "multiple-choice",
+      "question": "Чем PodDisruptionBudget принципиально отличается от Deployment.spec.strategy.rollingUpdate.maxUnavailable?",
+      "options": [
+        { "id": "a", "text": "PDB защищает от VOLUNTARY DISRUPTIONS (node drain, autoscaler scale-down, kubectl evict). maxUnavailable управляет ТОЛЬКО RollingUpdate. Это разные scope. PDB НЕ блокирует rolling update — Deployment controller имеет свой расчёт availability. Production: ставить оба для разных рисков" },
+        { "id": "b", "text": "Это одно и то же поле в разных API versions" },
+        { "id": "c", "text": "PDB — только для StatefulSet, maxUnavailable — для Deployment" },
+        { "id": "d", "text": "PDB заменяет maxUnavailable начиная с K8s 1.25" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Они защищают разные сценарии. PDB (PodDisruptionBudget) — защита от voluntary disruptions: kubectl drain node, cluster autoscaler scale-down, manual kubectl evict. Эти операции уважают PDB — eviction API проверяет, не нарушит ли он minAvailable, и блокирует если нарушит. Deployment.maxUnavailable — параметр RollingUpdate, управляет сколько Pods могут быть unavailable во время rolling update. PDB НЕ применяется во время rolling update (Deployment controller имеет свой механизм через RS). Production-grade: оба нужны. PDB minAvailable=2 защищает от node drain не-вовремя. Deployment maxUnavailable=1 controls deploy. Эти числа независимы.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-05-q2",
+      "type": "multiple-choice",
+      "question": "Helm chart с Deployment RollingUpdate + pre-upgrade migration job, который переименовывает column (`name` -> `full_name`). helm upgrade. Что произойдёт во время этого upgrade?",
+      "options": [
+        { "id": "a", "text": "Helm hooks гарантируют что migration выполнится атомарно с rolling update" },
+        { "id": "b", "text": "Pre-upgrade Job переименует column. Helm потом обновляет Deployment с RollingUpdate. В момент рассогласования (~30s) старые Pods (старый код, ожидают `name`) и новые Pods (новый код, ожидают `full_name`) сосуществуют — старые 500-ят, Service балансирует на оба. ~50% запросов сломаны на время rollout. Решение: либо backward-compat migration (двухфазный deploy), либо strategy.type=Recreate" },
+        { "id": "c", "text": "Helm автоматически переключает strategy на Recreate" },
+        { "id": "d", "text": "Старые Pods продолжают работать со старой schema через transparent translation" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это classic deployment bug. Workflow: (1) helm upgrade запускает pre-upgrade Job — column переименован в DB. (2) Helm обновляет Deployment с RollingUpdate. (3) Controller создаёт новый RS, scale up — новые Pods (новый код) стартуют, ждут readiness. (4) Старые Pods (старый код, ищут `name`) всё ещё работают — но column уже переименован, они 500-ят на каждый запрос. (5) Service балансирует на оба — ~50% запросов сломаны до окончания rollout. Решения: (1) Двухфазный deploy: v1.5 работает с обоими именами → migration → v2 использует только новое. (2) Помен strategy на Recreate — все старые убиваются ДО создания новых, нет рассогласования, downtime 30s-2min, но atomicity. На production: обычно (1), как менее disruptive.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m16-05-q3",
+      "type": "multiple-choice",
+      "question": "Решающий вопрос для выбора между RollingUpdate и Recreate: что определяет правильную стратегию?",
+      "options": [
+        { "id": "a", "text": "Размер cluster — больше нод значит RollingUpdate" },
+        { "id": "b", "text": "Можно ли двум версиям приложения работать одновременно. Если да (stateless, backward-compat) — RollingUpdate. Если нет (RWO PVC + single replica, schema breaks compatibility, single-writer без leader election) — Recreate с downtime в обмен на atomicity" },
+        { "id": "c", "text": "Размер image — большие images требуют Recreate" },
+        { "id": "d", "text": "Версия Kubernetes — Recreate deprecated в новых версиях" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Главный вопрос — can two versions coexist? Если две версии не могут работать одновременно (RWO PVC mounted на одной ноде, schema breaks compatibility, single-writer file lock, leader election без gating) — Recreate. Atomicity ценой downtime. Если могут (stateless apps, backward-compat changes, RWX storage) — RollingUpdate. No downtime, постепенный shift. Размер cluster, размер image, версия K8s — irrelevant для этого выбора. На CKAD типовое задание: дано Deployment с RWO PVC, попросят выбрать strategy → Recreate. Дано Deployment nginx stateless replicas=10 → RollingUpdate.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-05-q4",
+      "type": "multiple-choice",
+      "question": "Production deployment чек-лист. Какой пункт КРИТИЧЕН для безопасного rolling update?",
+      "options": [
+        { "id": "a", "text": "readinessProbe — без неё controller считает Phase=Running как ready, убивает старые Pods до того как новые реально готовы. Клиенты получают 5xx" },
+        { "id": "b", "text": "Annotation kubernetes.io/managed-by=true" },
+        { "id": "c", "text": "Label tier=production" },
+        { "id": "d", "text": "Namespace должен быть default" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "readinessProbe — обязательный элемент production-grade Deployment. Без неё: (1) Pod добавляется в Service endpoints как только Phase=Running. (2) DeploymentController считает Pod ready как только Phase=Running. (3) В первые секунды приложение ещё инициализируется — клиенты получают 5xx. (4) Controller убивает старый Pod до того как новый готов. Лекарство: readinessProbe (HTTP /healthz, TCP, exec). Pod считается Ready только после успеха probe. Дополнительно: minReadySeconds=10-15 для страховки против flaky readiness. Другие пункты чек-листа: resource requests, PDB, progressDeadlineSeconds, change-cause annotation, preStop hook — все важны, но readinessProbe — обязательный минимум.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-05-q5",
+      "type": "multiple-choice",
+      "question": "Blue-green vs canary по двум осям: ресурсы и rollback speed. Что верно?",
+      "options": [
+        { "id": "a", "text": "Blue-green: 2x ресурсов, instant rollback. Canary: +10-25% ресурсов, fast rollback (scale to 0). Use cases: blue-green для high-risk releases где critical мгновенный откат. Canary для validate новой версии на реальном трафике с постепенным scale. На практике большинство deploys — RollingUpdate; blue-green/canary для critical releases" },
+        { "id": "b", "text": "Blue-green дешевле по ресурсам, canary быстрее по rollback" },
+        { "id": "c", "text": "Они идентичны по обеим осям, отличаются только наименованием" },
+        { "id": "d", "text": "Blue-green imposeible без Service Mesh, canary работает с native K8s" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Blue-green: 2x ресурсов (полная копия green одновременно с blue), instant rollback (один kubectl patch svc обратно). Use case: high-risk major releases. Canary: +10-25% ресурсов (маленький canary Deployment относительно production), fast rollback (scale canary to 0, endpoints исчезают). Use case: validate новую версию на small fraction traffic с мониторингом. На практике: RollingUpdate — default для большинства deploys (no overhead). Blue-green — для critical releases где hard rollback требование. Canary — для validate в prod без full risk. Progressive (Argo Rollouts) — автоматизирует canary с metrics analysis. Не существует 'best' — выбор по контексту.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

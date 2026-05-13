@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "15-observability-debugging/02-events-describe",
+  "moduleId": "15-observability-debugging",
+  "_meta": {
+    "idPrefix": "k8s-m15-02",
+    "description": "Use IDs: k8s-m15-02-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m15-02-q1",
+      "type": "multiple-choice",
+      "question": "Какой TTL у Events в Kubernetes по умолчанию и почему это значимо для post-mortem анализа?",
+      "options": [
+        { "id": "a", "text": "TTL=24h, для большинства инцидентов хватает" },
+        { "id": "b", "text": "TTL=1h (флаг --event-ttl на kube-apiserver), после удаляются из etcd. Для долгосрочного хранения нужен audit log, eventrouter в Loki/Elastic, или kube-state-metrics в Prometheus" },
+        { "id": "c", "text": "Persistent навсегда — events живут в etcd как любые ресурсы" },
+        { "id": "d", "text": "TTL=15min, чтобы не раздувать etcd слишком быстро" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "--event-ttl=1h по умолчанию на kube-apiserver — это garbage collection для events. После часа Event удаляется из etcd. Это специальный design: events генерируются часто (тысячи в час на активном кластере), хранить вечно — раздувать etcd. Поэтому для post-mortem спустя сутки events недоступны. Решения: (1) kubectl get events -o yaml сразу при инциденте → файл. (2) eventrouter Deployment, отправляющий events в Loki/Elastic/CloudWatch. (3) kube-state-metrics + Prometheus конвертирует reasons в counter-metrics с retention 15+ дней. (4) Audit log apiserver — пишет всё, что прошло через API.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-02-q2",
+      "type": "multiple-choice",
+      "question": "kubectl get events возвращает события в случайном порядке. Какой флаг нужен для хронологической сортировки?",
+      "options": [
+        { "id": "a", "text": "--order=time" },
+        { "id": "b", "text": "--sort-by=.lastTimestamp (использует count и lastTimestamp учётом схлопывания дубликатов)" },
+        { "id": "c", "text": "--by-time" },
+        { "id": "d", "text": "Сортировка автоматическая, ничего не нужно" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Default-сортировка kubectl get events — по metadata.name, который автогенерируется как <pod-name>.<timestamp-hex+random> — лексикографический порядок НЕ совпадает с временем. Поэтому без --sort-by вывод вперемешку. Правильно: kubectl get events --sort-by=.lastTimestamp. Альтернатива — kubectl events (GA с v1.27), где сортировка default хронологическая. Также useful: kubectl events --watch для follow и --for pod/<name> для filter на involvedObject.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-02-q3",
+      "type": "multiple-choice",
+      "question": "Pod в Pending уже 5 минут. kubectl describe pod показывает events: 'FailedScheduling: 0/3 nodes are available: 3 Insufficient cpu'. Что нужно делать?",
+      "options": [
+        { "id": "a", "text": "Просто подождать — scheduler retry-ит" },
+        { "id": "b", "text": "Изменить spec.containers[].resources.requests.cpu на меньшее значение, либо добавить ноды в кластер (cluster autoscaler), либо удалить менее важные Pod-ы освободив CPU" },
+        { "id": "c", "text": "Pod нужно перезапустить — kubectl delete pod" },
+        { "id": "d", "text": "Удалить FailedScheduling event и Pod пересоздать" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "FailedScheduling с 'Insufficient cpu' означает: суммарные cpu requests существующих Pods + новый Pod превышают capacity всех нод. Scheduler не может найти ноду, на которой остаётся достаточно cpu для requests этого Pod. Решения: (1) Уменьшить requests если они завышены — kubectl edit deployment <name>. (2) Добавить ноды (cluster autoscaler делает автоматически если включён). (3) Освободить ресурсы — удалить idle Pods или уменьшить replicas менее важного Deployment. Pending — это не ошибка состояния, это валидное состояние ожидания scheduling. Pod НЕ нужно delete-ить — он сам запустится, когда ресурсы появятся.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-02-q4",
+      "type": "true-false",
+      "question": "В Pod-е, у которого в Events 50 повторов BackOff, действительно создано 50 объектов Event в etcd.",
+      "correctAnswer": false,
+      "explanation": "Events схлопываются: если событие с тем же involvedObject + reason + message происходит повторно, kubelet НЕ создаёт новый Event-объект — он апдейтит существующий, увеличивая поле count и обновляя lastTimestamp. firstTimestamp остаётся от первого появления. Это сделано специально, чтобы не плодить тысячи дубликатов в etcd при CrashLoopBackOff. В kubectl get events это видно как столбцы AGE (от firstTimestamp), COUNT (50), REASON (BackOff), MESSAGE. Один объект в etcd с count=50.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-02-q5",
+      "type": "multiple-choice",
+      "question": "Reason=Unhealthy от source.component=kubelet с message 'Readiness probe failed: dial tcp 10.244.0.5:8080: connect: connection refused'. Что это значит и какой следующий шаг?",
+      "options": [
+        { "id": "a", "text": "kubelet не может достичь Pod IP, проверить CNI" },
+        { "id": "b", "text": "Pod слушает не на том порту, который указан в readinessProbe (8080). kubectl exec в Pod и проверить netstat -tlnp / ss -tlnp, либо посмотреть код приложения. Также проверить containerPort в Pod spec — он не используется для probe, probe использует свой порт" },
+        { "id": "c", "text": "Network policy блокирует kubelet до Pod" },
+        { "id": "d", "text": "Это нормально, kubelet всегда видит connection refused в начале" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Connection refused — TCP-стек на хосте Pod ответил RST, значит сам IP достижим (CNI работает, route есть), но НИКТО не слушает на порту 8080. Это или приложение ещё не запустилось (нужен startupProbe или больший initialDelaySeconds), или слушает на другом порту (часто 8000, 3000, 9090 — typo в probe или в коде). Диагностика: kubectl exec my-pod -- netstat -tlnp. Если listener есть но не на 8080 — fix probe.tcpSocket.port или httpGet.port. Если listener вообще нет — app failed startup, смотреть kubectl logs. Network policy не возвращает connection refused — она drop-ает пакеты (timeout, не RST).",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

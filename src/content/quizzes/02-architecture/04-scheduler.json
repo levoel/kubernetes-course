@@ -1,0 +1,71 @@
+{
+  "lessonSlug": "02-architecture/04-scheduler",
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-04" },
+  "questions": [
+    {
+      "id": "k8s-m02-04-q1",
+      "type": "multiple-choice",
+      "question": "Какие две главные фазы у scheduling cycle для одного Pod-а?",
+      "options": [
+        {"id": "a", "text": "Authentication и Authorization"},
+        {"id": "b", "text": "Filtering (отбрасывание непригодных нод) и Scoring (выбор лучшей из пригодных)"},
+        {"id": "c", "text": "Pulling и Mounting"},
+        {"id": "d", "text": "Validate и Mutate"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Scheduling cycle состоит из двух главных фаз: Filtering (исторически называлось predicates) — для каждой ноды кластера проверяется набор плагинов (NodeResourcesFit, NodeAffinity, TaintToleration, VolumeBinding, ...), нода либо проходит, либо отбрасывается. Scoring (исторически priorities) — для оставшихся нод считается score плагинами (NodeResourcesBalancedAllocation, ImageLocality, ...), выбирается нода с максимальным взвешенным score. Если на стадии filtering 0 нод остались — Pod помечается Unschedulable, в backoff queue.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m02-04-q2",
+      "type": "true-false",
+      "question": "Pod с tolerations на taint автоматически попадёт на ноду с этим taint, даже если есть другие подходящие ноды без taint.",
+      "correctAnswer": false,
+      "explanation": "Неверно. Toleration НЕ требует и НЕ выбирает ноду — он только разрешает scheduler-у не отбрасывать ноду с taint. Это разрешение, не предпочтение. Если есть и нода с taint (которую Pod tolerate), и нода без taint — scheduler выберет по scoring. Чтобы Pod ПРИВЛЕЧЬ на ноду с taint, нужен также nodeSelector или nodeAffinity. Это типичный паттерн dedicated pools: на нодах ставится taint (например, dedicated=ml-team:NoSchedule), и matching nodeSelector/affinity на Pod-ах + tolerations — Pod пойдёт на эти ноды и больше никуда. Без affinity Pod с tolerations пойдёт куда угодно.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-04-q3",
+      "type": "multiple-choice",
+      "question": "В чём различие между nodeSelector и nodeAffinity?",
+      "options": [
+        {"id": "a", "text": "nodeSelector — namespaced, nodeAffinity — cluster-scoped"},
+        {"id": "b", "text": "nodeSelector работает только на k8s v1.30+, nodeAffinity — на всех версиях"},
+        {"id": "c", "text": "nodeSelector — простой exact match всех label-ов; nodeAffinity богаче — операторы In/NotIn/Exists/Gt/Lt и режимы required vs preferred"},
+        {"id": "d", "text": "nodeSelector применяется при scheduling, nodeAffinity — при autoscaling"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "nodeSelector — простейший механизм: map из label-key → value, нода должна иметь ВСЕ эти labels с точным совпадением value. Никаких операторов. nodeAffinity — гораздо богаче: операторы In, NotIn, Exists, DoesNotExist, Gt, Lt; два режима — requiredDuringSchedulingIgnoredDuringExecution (hard requirement, как nodeSelector) и preferredDuringSchedulingIgnoredDuringExecution (soft, влияет на scoring); несколько nodeSelectorTerms с OR-логикой между ними. nodeAffinity — современная замена nodeSelector. Оба применяются при scheduling, оба не namespaced (они в .spec Pod-а).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-04-q4",
+      "type": "multiple-choice",
+      "question": "Что произойдёт с Deployment из 5 реплик и `requiredDuringSchedulingIgnoredDuringExecution` podAntiAffinity по topologyKey=topology.kubernetes.io/zone, если кластер имеет 3 ноды все в одной зоне?",
+      "options": [
+        {"id": "a", "text": "Все 5 реплик будут запущены — anti-affinity игнорируется при отсутствии других зон"},
+        {"id": "b", "text": "Только 1 реплика будет запущена, остальные 4 останутся в Pending (Unschedulable), потому что нет других зон"},
+        {"id": "c", "text": "Будут запущены 3 реплики (по одной на ноду), 2 в Pending"},
+        {"id": "d", "text": "Scheduler автоматически создаст новые ноды в других зонах"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "podAntiAffinity с required и topologyKey=zone означает: не более одного Pod-а с матчинг labels в каждой topology domain (зоне). Если все 3 ноды в одной зоне — это одна topology domain, и туда можно запланировать только 1 Pod-а. Остальные 4 не имеют другой зоны куда пойти — остаются Pending со статусом Unschedulable. Это типичная CKAD ловушка. Решения: 1) использовать preferred вместо required (soft); 2) использовать topologyKey=kubernetes.io/hostname (anti-affinity по ноде вместо зоны); 3) использовать topologySpreadConstraints с whenUnsatisfiable=ScheduleAnyway.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-04-q5",
+      "type": "multiple-choice",
+      "question": "Как сейчас (с v1.17+) работает scheduling для DaemonSet pods?",
+      "options": [
+        {"id": "a", "text": "DaemonSetController bypass-ит scheduler — сам ставит .spec.nodeName на каждый Pod"},
+        {"id": "b", "text": "DaemonSet pods идут через scheduler с добавленным nodeAffinity на конкретную ноду — это позволяет учитывать taints, resource fits и кастомные scheduler-плагины"},
+        {"id": "c", "text": "DaemonSet pods запускаются kubelet-ом как static pods"},
+        {"id": "d", "text": "DaemonSet pods обрабатываются специальным daemon-scheduler-ом, отдельным от main scheduler"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "До v1.17 DaemonSetController bypass-ил scheduler и сам ставил .spec.nodeName — это было быстро, но не учитывало taints/tolerations, resource fits и кастомные плагины. С v1.17 DaemonSet pods идут через обычный scheduler. DaemonSetController добавляет к каждому Pod-у nodeAffinity вида matchFields.metadata.name = <node-name> — это принуждает scheduler выбрать именно эту ноду, но проходит весь pipeline filtering+scoring. Так taint-toleration работает корректно, resource fits проверяются, custom плагины применяются. Single-source-of-truth для scheduling — scheduler.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

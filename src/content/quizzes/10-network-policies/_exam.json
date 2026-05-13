@@ -1,0 +1,252 @@
+{
+  "moduleId": "10-network-policies",
+  "_meta": {
+    "idPrefix": "k8s-m10-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m10-exam-q1",
+      "type": "multiple-choice",
+      "question": "Кластер с Flannel в vanilla режиме (без Calico). Создали NetworkPolicy deny-all-ingress. kubectl get netpol показывает её, kubectl describe — все rules. Что произойдёт с трафиком?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Весь ingress в namespace блокируется — это поведение API."
+        },
+        {
+          "id": "b",
+          "text": "Ничего. Flannel не поддерживает NetworkPolicy enforcement, объект в etcd есть, но dataplane его не видит. Pods продолжают общаться по default-allow."
+        },
+        {
+          "id": "c",
+          "text": "API server отвергнет создание policy при отсутствии поддержки в CNI."
+        },
+        {
+          "id": "d",
+          "text": "Kubernetes автоматически установит Calico для enforcement."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это критическое разделение: API часть kubernetes принимает любую NetworkPolicy, но enforcement делает CNI plugin. Flannel в vanilla режиме не имеет policy engine. Production setup для Flannel — Canal (Flannel + Calico) или замена на CNI с поддержкой policy.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod isolated по обоим направлениям. К нему применяются три NetworkPolicy. Какие эффективные правила?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только первая по timestamp policy."
+        },
+        {
+          "id": "b",
+          "text": "Только последняя."
+        },
+        {
+          "id": "c",
+          "text": "Объединение (OR) всех applicable policies — каждая добавляет к множеству разрешённого."
+        },
+        {
+          "id": "d",
+          "text": "Пересечение (AND) — только то, что разрешено во всех трёх."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Множественные policies объединяются OR. Если policy A разрешает X, B разрешает Y, C разрешает Z — Pod может делать X OR Y OR Z. Способа сделать deny-over-allow в стандартном NetworkPolicy нет, для этого AdminNetworkPolicy v1.34+ или CNI-specific CRDs (CiliumNetworkPolicy, AntreaNetworkPolicy).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-exam-q3",
+      "type": "true-false",
+      "question": "Чтобы NetworkPolicy с egress блоком надёжно работала, policyTypes [Egress] должен быть указан явно.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Хотя K8s по эвристике добавляет Egress при наличии egress блока, на CKAD и в production надёжнее указывать явно. Если policyTypes [Ingress] (например, скопировали и забыли поменять), egress блок будет тихо проигнорирован — никаких warnings.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-exam-q4",
+      "type": "multiple-choice",
+      "question": "В ingress.from: первый peer — только namespaceSelector с team=backend. Второй peer (через дефис) — только podSelector с app=monitoring. Что matchится?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только Pods, которые одновременно в namespace team=backend И с label app=monitoring."
+        },
+        {
+          "id": "b",
+          "text": "Pods в namespace team=backend (любые) ИЛИ Pods app=monitoring в текущем namespace policy (OR)."
+        },
+        {
+          "id": "c",
+          "text": "Только Pods app=monitoring во всех namespaces."
+        },
+        {
+          "id": "d",
+          "text": "Никакие — peers конфликтуют."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Список (через дефис) — это OR. Первый peer matches все Pods в namespaces team=backend. Второй peer matches Pods app=monitoring в namespace policy. Объединение этих множеств. Для AND внутри одного peer нужно объединить namespaceSelector и podSelector без дефиса между.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-exam-q5",
+      "type": "multiple-choice",
+      "question": "Default-deny-all применён в namespace. Applications падают с 'no such host'. Самое быстрое решение?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Удалить default-deny."
+        },
+        {
+          "id": "b",
+          "text": "Добавить allow-dns-egress: podSelector {}, policyTypes [Egress], egress на k8s-app=kube-dns в kube-system на UDP/53 (и TCP/53)."
+        },
+        {
+          "id": "c",
+          "text": "Поменять spec.dnsPolicy на None."
+        },
+        {
+          "id": "d",
+          "text": "Включить hostNetwork: true на всех Pods."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Без DNS приложения не резолвят Service names. Allow-dns policy — это второй YAML, который применяется сразу после deny-all. Правильный peer: namespaceSelector kube-system + podSelector k8s-app=kube-dns в одном peer (AND), порт 53 UDP минимум, лучше и TCP.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-exam-q6",
+      "type": "multiple-choice",
+      "question": "Pod в namespace A с label app=consumer должен достучаться к Pod в namespace B с label app=api на 8080. Все namespaces имеют kubernetes.io/metadata.name. В обоих ns deny-all. Минимальный набор policies?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Одна — egress на consumer."
+        },
+        {
+          "id": "b",
+          "text": "Минимум две: egress на consumer (к namespaceSelector B + podSelector api на 8080 + к kube-dns на 53/UDP) И ingress на api (от namespaceSelector A + podSelector consumer на 8080)."
+        },
+        {
+          "id": "c",
+          "text": "Три policies, по одной на каждый shared resource."
+        },
+        {
+          "id": "d",
+          "text": "Достаточно labels — policies не нужны при правильных labels."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "При двусторонней isolation обе стороны должны разрешить flow. Egress на source (с DNS, иначе не резолвит api.B.svc). Ingress на target. AND внутри peer (namespaceSelector + podSelector в одном peer без дефиса).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-exam-q7",
+      "type": "true-false",
+      "question": "egress ipBlock с CIDR Pod-сети matches на ClusterIP трафик Services, потому что Service IP попадает в Pod CIDR.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "ClusterIP — это виртуальный IP, не Pod CIDR. kube-proxy делает DNAT ClusterIP → реальный PodIP backend ДО policy enforcement. Поэтому egress ipBlock matchится на PodIP backend, не на ClusterIP. Для intra-cluster трафика правильнее использовать podSelector/namespaceSelector, не ipBlock.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-exam-q8",
+      "type": "multiple-choice",
+      "question": "Стандартный NetworkPolicy не умеет фильтровать HTTP method и path. Какие решения для L7 policy в K8s?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Использовать Ingress ресурс — он умеет L7 по умолчанию."
+        },
+        {
+          "id": "b",
+          "text": "CiliumNetworkPolicy CRD (eBPF + Envoy в Cilium), Istio AuthorizationPolicy (через sidecar), Linkerd policies, AntreaNetworkPolicy с http rules. Все вне core K8s API."
+        },
+        {
+          "id": "c",
+          "text": "Включить spec.l7Policy: true в NetworkPolicy."
+        },
+        {
+          "id": "d",
+          "text": "L7 policy в K8s принципиально невозможен."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Core K8s NetworkPolicy — L3/L4 only. Для L7 (HTTP method, path, gRPC, mTLS identity) нужны CRDs от CNI или service mesh. Cilium через Envoy redirect делает HTTP rules, Istio через mTLS и sidecar — request.path, request.method и т.д.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-exam-q9",
+      "type": "multiple-choice",
+      "question": "Симптомы: применил NetworkPolicy. kubectl describe netpol показывает PodSelector app=postgres, но Pods продолжают принимать трафик от чего угодно. Самая вероятная причина?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Policy ещё не применилась — нужно подождать 5 минут."
+        },
+        {
+          "id": "b",
+          "text": "Labels target Pod не matchятся с PodSelector (опечатка App vs app, забыли выставить label). Pods остаются non-isolated, default-allow."
+        },
+        {
+          "id": "c",
+          "text": "policyTypes пустой."
+        },
+        {
+          "id": "d",
+          "text": "Нужно kubectl rollout restart deployment postgres."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Если PodSelector не matches labels Pod, policy ни к кому не применяется. Pods НЕ становятся isolated и продолжают принимать default-allow трафик. Проверка: kubectl get pod --show-labels и сравнить с PodSelector в kubectl describe netpol. Это самая частая причина 'policy не работает'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-exam-q10",
+      "type": "multiple-choice",
+      "question": "На CKAD дана задача: создать NetworkPolicy в ns app для Pod consumer (app=consumer). Разрешить ему egress только к api (ns backend, app=api) :8080 и DNS. Что критично указать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "policyTypes [Ingress, Egress] — оба направления."
+        },
+        {
+          "id": "b",
+          "text": "policyTypes [Egress] явно. AND peers (namespaceSelector + podSelector в одном peer) для api И отдельно для kube-dns. DNS на UDP/53 (и TCP/53). namespaceSelector использует kubernetes.io/metadata.name auto-label."
+        },
+        {
+          "id": "c",
+          "text": "spec.deny: true в дополнение к разрешениям."
+        },
+        {
+          "id": "d",
+          "text": "Achievable через kubectl annotate без NetworkPolicy."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Канонический CKAD-ответ. policyTypes [Egress] явно. Два rules в egress: один для api (namespaceSelector backend AND podSelector api на 8080/TCP), второй для DNS (namespaceSelector kube-system AND podSelector k8s-app=kube-dns на 53/UDP). Без DNS — name resolution failure. Без AND в peer — слишком permissive (любой Pod app=api в любом ns подойдёт).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

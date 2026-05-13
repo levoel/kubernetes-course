@@ -1,0 +1,121 @@
+{
+  "lessonSlug": "03-kubectl-api/01-kubectl-install-config",
+  "moduleId": "03-kubectl-api",
+  "_meta": {
+    "idPrefix": "k8s-m03-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m03-01-q1",
+      "type": "multiple-choice",
+      "question": "У вас kubectl v1.32 на лаптопе, в production cluster v1.35. Что произойдёт при попытке `kubectl apply -f deployment.yaml` с новым полем, появившимся в v1.34?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl выдаст ошибку 'unknown field' и прервёт операцию"
+        },
+        {
+          "id": "b",
+          "text": "kubectl сериализует только известные ему поля (v1.32), новое поле молча отбрасывается, apply 'успешен' но без нужного эффекта"
+        },
+        {
+          "id": "c",
+          "text": "apiserver сам обновит kubectl до совместимой версии"
+        },
+        {
+          "id": "d",
+          "text": "Деплой пройдёт, потому что REST API всегда обратно совместим"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Skew policy Kubernetes: kubectl поддерживается в пределах +/-1 minor от cluster version. v1.32 против v1.35 — отклонение 3 minor, undefined behaviour. На практике kubectl сериализует YAML в JSON по своему internal представлению объекта — если он не знает о поле (добавленном в v1.34), оно не попадёт в request body. apiserver получит objekt без этого поля и сохранит его в etcd так — без ошибки, потому что отсутствие optional поля — валидное состояние. Результат: молчаливый баг, который заметите только когда поведение в проде окажется не таким, как вы ожидали. Правило: kubectl должен следовать за cluster version, не опережая и не отставая больше чем на 1 minor.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-01-q2",
+      "type": "multiple-choice",
+      "question": "Команда `aws eks update-kubeconfig --name prod-cluster` добавила context в ваш kubeconfig. Какой тип аутентификации настроен в user-entry этого context?",
+      "options": [
+        {
+          "id": "a",
+          "text": "client-certificate + client-key (статический mTLS)"
+        },
+        {
+          "id": "b",
+          "text": "Username/password (Basic auth)"
+        },
+        {
+          "id": "c",
+          "text": "exec plugin — kubectl запускает `aws eks get-token --cluster-name prod-cluster`, получает свежий короткоживущий bearer token (~14 минут), использует его. При истечении exec-команда запускается снова"
+        },
+        {
+          "id": "d",
+          "text": "Long-lived static bearer token, который не меняется"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Managed Kubernetes от облачных провайдеров (EKS, GKE, AKS) использует exec-plugin pattern. В kubeconfig прописано: user.exec.command=aws, args=[eks, get-token, --cluster-name, prod-cluster]. kubectl при каждом запросе проверяет, есть ли валидный кэшированный токен — если нет, запускает aws eks get-token, получает свежий JWT (живёт ~14 минут), использует. AWS IAM авторизует exec, кластер видит токен с заявленной identity, ABAC/RBAC мапит её на user. Преимущества: (1) Никаких static credentials в kubeconfig — украденный файл бесполезен без AWS access. (2) Ротация автоматическая. (3) Можно ограничить через IAM policies. GKE использует gke-gcloud-auth-plugin, AKS — kubelogin, всё в этой же exec-plugin модели. Это новый стандарт, заменяющий старые auth-provider entries.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-01-q3",
+      "type": "true-false",
+      "question": "Файл ~/.kube/config с admin-credentials можно безопасно коммитить в git репозиторий, потому что credentials внутри в base64.",
+      "correctAnswer": "false",
+      "explanation": "Базовая ошибка безопасности. base64 — это НЕ шифрование, а просто кодирование binary в ASCII. `echo 'LS0tLS1CRUdJTi...' | base64 -d` мгновенно декодирует обратно. kubeconfig содержит реальные credentials (cert+key, bearer tokens, OIDC refresh tokens), и кто получил доступ к файлу — получил тот же доступ к cluster, что и сам владелец. На production cluster с admin-context это эквивалентно отдаче root-доступа ко всей инфраструктуре. Правила: (1) НИКОГДА не коммитить kubeconfig в git, не передавать через Slack/email. (2) chmod 600 на файл (только owner читает). (3) Если случайно опубликовали — немедленно отозвать credentials через IAM/IdP, удалить файл из истории недостаточно. (4) Использовать exec-plugin pattern с короткоживущими токенами вместо static credentials. (5) Для прод-кластеров — отдельный KUBECONFIG, экспортируемый только при необходимости работы с prod.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-01-q4",
+      "type": "multiple-choice",
+      "question": "kubeconfig имеет три верхнеуровневых списка: clusters, users, contexts. Если у вас 2 cluster (eks-prod, gke-stg) и 2 user (admin, viewer), сколько максимально полезных contexts можно описать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "2 — по одному на каждый cluster"
+        },
+        {
+          "id": "b",
+          "text": "4 — 2 cluster × 2 user, каждая комбинация это отдельный context"
+        },
+        {
+          "id": "c",
+          "text": "8 — учитывая разные namespace"
+        },
+        {
+          "id": "d",
+          "text": "Один — потому что current-context может быть только один"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "context — это тройка cluster + user + namespace. cluster и user в kubeconfig независимы: один cluster может использоваться под разными user-ами (admin для DevOps, viewer для разработчиков, ci-bot для CI), один user может работать с разными cluster-ами (если credentials одного типа подходят везде). Полезных комбинаций cluster×user = 2×2 = 4: (eks-prod, admin), (eks-prod, viewer), (gke-stg, admin), (gke-stg, viewer). Каждой даёте читаемое имя в kubeconfig: eks-prod-admin, eks-prod-viewer, gke-stg-admin, gke-stg-viewer. Дальше переключаетесь между ними через kubectl config use-context — но активен в каждый момент один (current-context). Namespace в context — это default для команд без -n; разные namespace внутри одного cluster/user обычно делают через kubens или дополнительные context-варианты, но это не обязательно.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-01-q5",
+      "type": "multiple-choice",
+      "question": "Вы установили kubectl, выполнили `aws eks update-kubeconfig` для prod-кластера. `kubectl get nodes` возвращает 'Unable to connect to the server: dial tcp: i/o timeout'. Какая наиболее вероятная причина и порядок диагностики?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Проблема с RBAC — недостаточно прав на nodes"
+        },
+        {
+          "id": "b",
+          "text": "Сетевая недоступность apiserver endpoint. EKS endpoint часто private — нужен VPN/Bastion в VPC. Диагностика: (1) kubectl config view --minify — какой server URL. (2) curl/ping этого URL — есть ли коннект. (3) Если private endpoint — подключиться к VPN. (4) Проверить security groups, NACLs"
+        },
+        {
+          "id": "c",
+          "text": "kubectl устарел и не поддерживает API"
+        },
+        {
+          "id": "d",
+          "text": "etcd в кластере недоступен"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Сообщение 'dial tcp: i/o timeout' — низкоуровневая сетевая ошибка: kubectl даже не дошёл до TLS handshake, не получил ответ на TCP SYN. RBAC ошибки выглядят как 403 forbidden, проблемы с credentials — 401 unauthorized, etcd недоступен — apiserver сам бы отвечал 503. Здесь — чистая сетевая недоступность apiserver. Для managed K8s (EKS, GKE, AKS) endpoint часто настроен private — доступен только из VPC, требует VPN или Bastion. Порядок диагностики: (1) kubectl config view --minify | grep server — посмотреть URL. (2) curl https://<URL>/healthz -k — если тоже timeout, точно network. (3) ping host или telnet host 443 — на каком уровне отказ. (4) Проверить — на VPN? есть ли route до этой VPC? security group apiserver разрешает 6443 с вашего IP? (5) AWS console → EKS cluster → API server endpoint access — public/private/both. Эта же диагностика работает для любого 'kubectl не подключается': начинать с server URL и базовой сетевой доступности.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

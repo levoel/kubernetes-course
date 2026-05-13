@@ -1,0 +1,142 @@
+---
+title: "О курсе"
+description: "Информация о курсе, авторе, поддержке и контактах"
+order: 1
+difficulty: "beginner"
+estimatedTime: 4
+topics: ["О курсе", "Автор", "Поддержка"]
+---
+
+# О курсе
+
+Добро пожаловать в **Kubernetes Ultimate — CKAD**. Курс целиком покрывает программу сертификации **Certified Kubernetes Application Developer (CKAD v1.35)** — но идёт глубже, чем требует экзамен. Цель — не «выучить 20 команд kubectl», а понять, что именно происходит в кластере между моментом `kubectl apply -f deploy.yaml` и моментом, когда первый Pod становится Ready.
+
+---
+
+## Как создавался курс
+
+Курс создан с использованием **искусственного интеллекта** (Claude) в качестве соавтора. ИИ помогал в написании материалов, структурировании информации и создании примеров кода. Каждый урок проверен по официальной документации Kubernetes v1.35 и кросс-сверен с reference-материалами (Kubernetes in Action 2nd ed., официальный CKAD curriculum).
+
+<Callout type="warning">
+Несмотря на тщательную проверку, в материалах могут встречаться неточности или устаревшая информация — Kubernetes выпускает три минорных релиза в год, и API эволюционирует. Если вы обнаружили ошибку — пожалуйста, сообщите.
+</Callout>
+
+---
+
+## Версия Kubernetes в курсе
+
+Все примеры и манифесты в курсе синхронизированы с **Kubernetes v1.35** — это та же версия, на которой проходит экзамен CKAD на май 2026 года. Linux Foundation синхронизирует exam environment с последней минорной версией в течение 4–8 недель после релиза.
+
+Различия с предыдущими версиями отмечаются явно — это полезно тем, кто работает с managed K8s (EKS, GKE, AKS обычно отстают на 1–2 минорных версии).
+
+---
+
+## Нашли ошибку?
+
+Если вы заметили неточность, опечатку или хотите предложить улучшение:
+
+<a
+  href="https://t.me/+yBmw_gKzzCY4ZTQy"
+  target="_blank"
+  rel="noopener noreferrer"
+  className="surface no-underline"
+  style={{
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '16px',
+    padding: '16px 18px',
+    margin: '24px 0',
+  }}
+>
+  <svg className="w-10 h-10" style={{ color: 'var(--forest)' }} fill="currentColor" viewBox="0 0 24 24">
+    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/>
+  </svg>
+  <div>
+    <div style={{ fontFamily: 'var(--display)', fontWeight: 500, color: 'var(--ink-strong)', fontSize: '17px' }}>Telegram-группа</div>
+    <div style={{ color: 'var(--ink-muted)', fontSize: '13px', marginTop: '4px' }}>Обсуждение курса, вопросы, предложения</div>
+  </div>
+</a>
+
+---
+
+## Поддержите проект
+
+Если курс оказался полезным и вы хотите поддержать создание подобных образовательных материалов:
+
+<div style={{ display: 'grid', gap: '12px', margin: '24px 0' }}>
+  <a
+    href="https://boosty.to/levoely"
+    target="_blank"
+    rel="noopener noreferrer"
+    className="surface no-underline"
+    style={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: '16px',
+      padding: '16px 18px',
+    }}
+  >
+    <svg className="w-10 h-10" viewBox="0 0 24 24" style={{ color: 'var(--clay)' }} fill="currentColor">
+      <path d="M2.661 14.337 6.801 0h6.362L11.88 4.444l-.038.077-3.378 11.733h3.15c-1.321 3.289-2.35 5.867-3.086 7.733-5.816-.063-7.442-4.228-6.02-9.155M8.554 24l7.67-11.035h-3.25l2.83-7.073c4.852.508 7.137 4.33 5.791 8.952C20.16 19.81 14.344 24 8.68 24h-.127z"/>
+    </svg>
+    <div style={{ fontFamily: 'var(--display)', fontWeight: 500, color: 'var(--ink-strong)', fontSize: '17px' }}>Boosty</div>
+  </a>
+
+  <a
+    href="https://patreon.com/Levoely"
+    target="_blank"
+    rel="noopener noreferrer"
+    className="surface no-underline"
+    style={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: '16px',
+      padding: '16px 18px',
+    }}
+  >
+    <svg className="w-10 h-10" viewBox="0 0 24 24" style={{ color: 'var(--clay)' }} fill="currentColor">
+      <path d="M22.957 7.21c-.004-3.064-2.391-5.576-5.191-6.482-3.478-1.125-8.064-.962-11.384.604C2.357 3.231 1.093 7.391 1.046 11.54c-.039 3.411.302 12.396 5.369 12.46 3.765.047 4.326-4.804 6.068-7.141 1.24-1.662 2.836-2.132 4.801-2.618 3.376-.836 5.678-3.501 5.673-7.031Z"/>
+    </svg>
+    <div style={{ fontFamily: 'var(--display)', fontWeight: 500, color: 'var(--ink-strong)', fontSize: '17px' }}>Patreon</div>
+  </a>
+
+  <div className="card" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+    <svg className="w-10 h-10" viewBox="0 0 24 24" style={{ color: 'var(--forest)' }} fill="currentColor">
+      <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zM7.902 6.697h8.196c1.505 0 2.462 1.628 1.705 2.94l-5.059 8.765a.86.86 0 0 1-1.488 0L6.199 9.637c-.758-1.314.197-2.94 1.703-2.94zm4.844 1.496v7.58l1.102-2.128 2.656-4.756a.465.465 0 0 0-.408-.696h-3.35zM7.9 8.195a.464.464 0 0 0-.408.694l2.658 4.754 1.102 2.13V8.195H7.9z"/>
+    </svg>
+    <div>
+      <div style={{ fontFamily: 'var(--display)', fontWeight: 500, color: 'var(--ink-strong)', fontSize: '17px' }}>TON</div>
+      <code className="code-inline" style={{ display: 'inline-block', marginTop: '6px', wordBreak: 'break-all' }}>
+        UQBY6S-Hh_xvV7h-SscjSSAvCV9e2UGSaTNVJtoydeJJpdXe
+      </code>
+    </div>
+  </div>
+</div>
+
+---
+
+## Telegram-канал
+
+Подписывайтесь на канал, чтобы быть в курсе обновлений и новых материалов:
+
+<a
+  href="https://t.me/levoely_channel"
+  target="_blank"
+  rel="noopener noreferrer"
+  className="surface no-underline"
+  style={{
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '16px',
+    padding: '16px 18px',
+    margin: '24px 0',
+  }}
+>
+  <svg className="w-10 h-10" style={{ color: 'var(--forest)' }} fill="currentColor" viewBox="0 0 24 24">
+    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/>
+  </svg>
+  <div>
+    <div style={{ fontFamily: 'var(--display)', fontWeight: 500, color: 'var(--ink-strong)', fontSize: '17px' }}>@levoely_channel</div>
+    <div style={{ color: 'var(--ink-muted)', fontSize: '13px', marginTop: '4px' }}>Новости, обновления, полезные материалы</div>
+  </div>
+</a>

@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "04-pods-images/05-image-pull",
+  "moduleId": "04-pods-images",
+  "_meta": {
+    "idPrefix": "k8s-m04-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m04-05-q1",
+      "type": "multiple-choice",
+      "question": "Pod manifest: image: myapp:dev. imagePullPolicy не указан явно. Какое значение применит kubelet?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Always — для любого dev/staging-окружения по умолчанию."
+        },
+        {
+          "id": "b",
+          "text": "IfNotPresent — потому что тег указан и это не latest."
+        },
+        {
+          "id": "c",
+          "text": "Never — пока администратор не разрешит pull для namespace."
+        },
+        {
+          "id": "d",
+          "text": "Always — потому что любой тег, отличный от семвера, считается mutable."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Default правило: тег latest или отсутствует → Always; любой другой тег (включая dev, v1, 1.0.3) → IfNotPresent. Тут dev — обычный non-latest тег, значит IfNotPresent. Может быть проблемой, если CI переписывает dev: kubelet будет использовать кэш.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-05-q2",
+      "type": "multiple-choice",
+      "question": "Какой тип Secret используется для imagePullSecrets?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubernetes.io/basic-auth"
+        },
+        {
+          "id": "b",
+          "text": "kubernetes.io/dockerconfigjson"
+        },
+        {
+          "id": "c",
+          "text": "kubernetes.io/tls"
+        },
+        {
+          "id": "d",
+          "text": "Opaque"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "imagePullSecrets ожидает Secret типа kubernetes.io/dockerconfigjson — он содержит base64-кодированный ~/.docker/config.json с auth-entries для регистрационных серверов. Создаётся через kubectl create secret docker-registry.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-05-q3",
+      "type": "true-false",
+      "question": "Если imagePullSecrets указан в ServiceAccount, он автоматически применяется ко всем Pod-ам, использующим этот SA, без необходимости указывать его в каждом Pod-spec.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "kubelet объединяет imagePullSecrets из Pod-spec и ServiceAccount. Если положить creds на default SA в namespace, все Pod-ы автоматически получат доступ к private registry. Production-friendly способ — централизованный, RBAC-контролируемый, не дублируется.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-05-q4",
+      "type": "multiple-choice",
+      "question": "ImagePullBackOff. describe pod показывает: 'failed to pull: 401 Unauthorized'. Что проверять?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Наличие соответствующего imagePullSecret в namespace и его валидность (срок действия токена, правильность логин/пароль)."
+        },
+        {
+          "id": "b",
+          "text": "Network policy блокирующий egress к registry."
+        },
+        {
+          "id": "c",
+          "text": "Сертификат CA узла — registry использует self-signed TLS."
+        },
+        {
+          "id": "d",
+          "text": "Resource limits Pod — недостаточно памяти для image extraction."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "401 Unauthorized — стандартный HTTP-код 'auth failed'. Либо нет imagePullSecret, либо он невалиден (expired token, неправильные creds). Network ошибки дают i/o timeout / connection refused; TLS даёт x509 error; resource limits не связаны с pull failure.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-05-q5",
+      "type": "multiple-choice",
+      "question": "У вас есть production Deployment с image: myapp:v2-beta (mutable tag, CI переписывает). Хотим гарантию, что все Pod-ы запускают один и тот же набор байт. Минимальная правка?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Поменять image на myapp@sha256:<digest> — pin по digest, гарантия immutability независимо от тега."
+        },
+        {
+          "id": "b",
+          "text": "Поставить imagePullPolicy: IfNotPresent — kubelet перестанет проверять обновления."
+        },
+        {
+          "id": "c",
+          "text": "Установить imagePullPolicy: Never — Pod-ы будут использовать только то, что уже на node."
+        },
+        {
+          "id": "d",
+          "text": "Добавить imagePullSecrets — без auth registry не сможет отдать разные версии."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Mutable теги типа v2-beta могут указывать на разные digest в разные моменты. Digest pinning (image@sha256:...) — единственный надёжный способ зафиксировать содержимое. Альтернативно: image:v2-beta@sha256:... (читаемость + immutability).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

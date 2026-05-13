@@ -1,0 +1,123 @@
+{
+  "lessonSlug": "04-pods-images/01-pod-anatomy",
+  "moduleId": "04-pods-images",
+  "_meta": {
+    "idPrefix": "k8s-m04-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m04-01-q1",
+      "type": "multiple-choice",
+      "question": "Два контейнера в одном Pod пытаются забиндиться на TCP-порт 8080. Какое поведение ожидается?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Оба работают — у каждого контейнера свой network namespace, конфликта нет."
+        },
+        {
+          "id": "b",
+          "text": "Первый запустится нормально, второй упадёт с 'address already in use', потому что network namespace в Pod общий."
+        },
+        {
+          "id": "c",
+          "text": "Kubernetes автоматически выделит разным контейнерам разные порты."
+        },
+        {
+          "id": "d",
+          "text": "containerPort: 8080 в spec автоматически открывает порт только в одном контейнере."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Pod делит network namespace между всеми обычными контейнерами. У них один сетевой стек, один 0.0.0.0, одна таблица портов. Поэтому только один контейнер может слушать каждый конкретный порт.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-01-q2",
+      "type": "multiple-choice",
+      "question": "Какая функция у pause container в Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Запускает kubelet и инициализирует сетевой стек узла."
+        },
+        {
+          "id": "b",
+          "text": "Запускается ПЕРЕД остальными контейнерами и держит общие Linux namespaces (network, IPC, UTS) — сохраняет IP при restart других контейнеров."
+        },
+        {
+          "id": "c",
+          "text": "Логирует stdout всех контейнеров Pod для kubectl logs."
+        },
+        {
+          "id": "d",
+          "text": "Выполняет readinessProbe и livenessProbe от имени всего Pod."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "pause container (infra container) — это базовый контейнер, который держит shared namespaces Pod. Без него restart любого приложения сбрасывал бы network namespace и Pod получал новый IP.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-01-q3",
+      "type": "true-false",
+      "question": "Поле ports.containerPort в Pod spec реально открывает порт через iptables и обязательно для входящих соединений.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "containerPort — декларативная документация. CNI plugin его не использует, iptables не настраивается на его основе. Любой порт, на который слушает процесс внутри контейнера, доступен по PodIP независимо от наличия этого поля. Реальный эффект — только документация и возможность сослаться по name из Service.targetPort или Prometheus ServiceMonitor.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-01-q4",
+      "type": "multiple-choice",
+      "question": "Sidecar-контейнеру нужно увидеть процессы основного приложения через ps. Что включить в Pod spec?",
+      "options": [
+        {
+          "id": "a",
+          "text": "spec.hostPID: true"
+        },
+        {
+          "id": "b",
+          "text": "spec.shareProcessNamespace: true"
+        },
+        {
+          "id": "c",
+          "text": "spec.containers[].securityContext.privileged: true"
+        },
+        {
+          "id": "d",
+          "text": "spec.containers[].command с флагом --share-pid"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "По умолчанию PID namespace в Pod ИЗОЛИРОВАН per-container. shareProcessNamespace: true делает его общим — теперь sidecar видит процессы app и наоборот. hostPID — это другое, открывает PID namespace узла.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-01-q5",
+      "type": "true-false",
+      "question": "PodIP остаётся стабильным при перезапуске контейнера внутри того же Pod.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "pause container держит network namespace, поэтому restart обычного контейнера не меняет IP. IP меняется только при полном пересоздании Pod (удалили старый, Deployment создал новый объект).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

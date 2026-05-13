@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "07-storage/02-pv-pvc-basics",
+  "moduleId": "07-storage",
+  "_meta": {
+    "idPrefix": "k8s-m07-02",
+    "description": "Use IDs: k8s-m07-02-q1, k8s-m07-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m07-02-q1",
+      "type": "multiple-choice",
+      "question": "Чем PV и PVC принципиально различаются по scope в Kubernetes?",
+      "options": [
+        { "id": "a", "text": "Оба namespaced — живут в namespace" },
+        { "id": "b", "text": "Оба cluster-scoped — нет namespace" },
+        { "id": "c", "text": "PV — cluster-scoped (виден во всех namespaces), PVC — namespaced (привязан к namespace); это отражает разделение ответственности: PV управляет cluster admin/provisioner, PVC создаёт разработчик в своём namespace" },
+        { "id": "d", "text": "PV — namespaced, PVC — cluster-scoped" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "PersistentVolume — cluster-scoped ресурс: одна сущность видна всем, не привязана к namespace. Логично: PV представляет конкретный кусок физического storage в инфраструктуре (NFS share, EBS volume, Ceph image), а инфраструктура — общая для кластера. PersistentVolumeClaim — namespaced: разработчик команды A в namespace 'team-a' создаёт PVC, разработчик команды B в 'team-b' — свой, namespace изолирует доступ. Это разделение поддерживает RBAC: storage admin имеет права на cluster-scoped PV, обычный разработчик — только на namespaced PVC в своих namespaces. kubectl get pv (без -n) показывает все PV, kubectl get pvc (тоже без -n) — только текущего namespace.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-02-q2",
+      "type": "multiple-choice",
+      "question": "Администратор создал PV с accessModes: [ReadWriteMany] и capacity 100Gi. Создаются два PVC, оба RWX, 50Gi каждый. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Оба PVC привяжутся к этому PV — RWX позволяет multiple PVC sharing" },
+        { "id": "b", "text": "Первый PVC привяжется к PV, второй останется в Pending — binding всегда 1:1 независимо от access mode" },
+        { "id": "c", "text": "K8s создаст логическую партицию 50/50" },
+        { "id": "d", "text": "Оба PVC будут отклонены — конфликт capacity" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это типовая ловушка с access modes. PV ↔ PVC всегда 1:1 mapping. ReadWriteMany описывает, сколько Pod-ов с РАЗНЫХ nodes могут одновременно mount-нуть ОДИН PVC — не сколько PVC могут ссылаться на один PV. Когда первый PVC bound к PV, в PV.spec.claimRef записывается ссылка на этот PVC. Второй PVC не сможет туда привязаться: при поиске matching PV K8s видит, что PV занят. Второй PVC останется в Pending. Чтобы оба namespace получили доступ к одному backend storage через RWX — варианты: создать второй PV с указанием на тот же NFS path; использовать dynamic provisioning с отдельным PV для каждого PVC; или, если возможно, использовать один PVC между Pod-ами в разных namespace (cross-namespace sharing требует особых workarounds).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-02-q3",
+      "type": "multiple-choice",
+      "question": "ReclaimPolicy: Retain. PVC удалён. Что произойдёт с PV и backend storage (например, EBS volume)?",
+      "options": [
+        { "id": "a", "text": "PV удаляется, EBS volume удаляется в AWS" },
+        { "id": "b", "text": "PV удаляется, EBS остаётся в AWS (orphan)" },
+        { "id": "c", "text": "PV переходит в фазу Released, остаётся в etcd; EBS volume не трогается; админ должен вручную решить судьбу (удалить, очистить, переиспользовать)" },
+        { "id": "d", "text": "PV возвращается в Available автоматически, готов к новому bind" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Retain — безопасная (но требующая ручной работы) reclaim policy. При удалении PVC: K8s переводит PV в фазу Released (PVC исчез, но claimRef остался — это значит 'был bound, теперь нет'). Backend storage не трогается — данные на EBS volume сохраняются. Дальше action item админа: (1) если данные больше не нужны — kubectl delete pv + удалить EBS в AWS console; (2) если данные нужно сохранить, но PV переиспользовать с новым PVC — kubectl patch pv -p '{\"spec\":{\"claimRef\": null}}' возвращает PV в Available; (3) если данные нужно скопировать — mount volume к временному Pod через ручное создание нового PV. Retain — default для статически provisioned PV и для dynamically provisioned, если SC задал reclaimPolicy: Retain. Безопасно для prod, но требует операторских действий.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-02-q4",
+      "type": "true-false",
+      "question": "Если PVC requests 10Gi storage, а доступный PV имеет capacity 100Gi и все остальные параметры совпадают (accessModes, storageClassName), PVC сможет привязаться к этому PV.",
+      "correctAnswer": true,
+      "explanation": "Capacity matching работает по правилу >= (больше либо равно), не строгое равенство. PV 100Gi удовлетворяет request 10Gi — binding произойдёт. PVC получит весь PV (100Gi доступно для использования), даже если просил только 10Gi. Это типичная неэффективность статического provisioning: если есть только 100Gi PV, а запрос 10Gi — 'тратится' 90Gi. В dynamic provisioning через StorageClass провижионер создаёт PV ровно того размера, что просит PVC (плюс округление до minimum allocation unit backend-а, например для AWS EBS это 1 GiB). Поэтому в production dynamic provisioning предпочтительнее: storage точно по запросу. Note: PVC может опционально иметь limits.storage чтобы не получить значительно больший PV, но это редко используется в практике.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-02-q5",
+      "type": "multiple-choice",
+      "question": "Что означает access mode ReadWriteOncePod (RWOP, GA с v1.27)?",
+      "options": [
+        { "id": "a", "text": "Один Pod может писать, остальные могут читать" },
+        { "id": "b", "text": "Volume может быть смонтирован только в одном Pod-е во всём кластере (даже несколько Pod-ов на одной node не могут — в отличие от RWO, где много Pod-ов на одной node разрешено)" },
+        { "id": "c", "text": "Pod может писать только один раз — после первой записи volume становится read-only" },
+        { "id": "d", "text": "Один write per replica" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ReadWriteOncePod — это более строгая версия RWO. RWO разрешает множественный mount в Pods на ОДНОЙ node (kubelet делает bind mount). Это создаёт риск: если два Pod-а на одной node mount тот же RWO PVC и оба пишут — может быть data corruption (особенно для БД, которые ожидают exclusive write access). RWOP гарантирует mount только в одном Pod-е во всём кластере — даже на одной node не разрешён второй mount. Это нужно для: stateful applications с exclusive write protocols (single-writer database, lock-free queues), для security-критичных secrets, которые должны быть видны только одному процессу. RWOP поддерживают CSI drivers, реализующие capability SINGLE_NODE_SINGLE_WRITER. Не путать с RWO: RWO = одна node, RWOP = один Pod.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

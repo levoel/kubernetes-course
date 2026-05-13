@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "19-production-patterns/02-graceful-shutdown",
+  "moduleId": "19-production-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m19-02",
+    "description": "Use IDs: k8s-m19-02-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m19-02-q1",
+      "type": "multiple-choice",
+      "question": "terminationGracePeriodSeconds=30, preStop sleep 10. Сколько секунд приложение имеет НА graceful shutdown ПОСЛЕ получения SIGTERM?",
+      "options": [
+        { "id": "a", "text": "30 секунд" },
+        { "id": "b", "text": "40 секунд (30 + 10)" },
+        { "id": "c", "text": "20 секунд. preStop ВКЛЮЧЁН в terminationGracePeriodSeconds — общий бюджет, не сверху. Pipeline: T+0 DELETE, T+0-10 preStop sleep, T+10 SIGTERM sent, T+10-30 grace для app graceful shutdown, T+30 SIGKILL. То есть 30 - 10 = 20s для app handling SIGTERM. Если не хватает — увеличить terminationGracePeriodSeconds или уменьшить preStop" },
+        { "id": "d", "text": "10 секунд" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Это типичный gotcha — preStop время ВНУТРИ terminationGracePeriodSeconds, не сверху. Pipeline: kubelet сначала вызывает preStop hook (блокирующий), потом отправляет SIGTERM, потом ждёт оставшееся время до deadline (= now + terminationGracePeriodSeconds), после deadline — SIGKILL. Если total budget 30s, preStop 10s — остаётся 20s после SIGTERM на graceful shutdown в app. Для slow shutdown (long-running requests, large connection pools) увеличивай terminationGracePeriodSeconds — например 60s total = 10s preStop + 50s grace.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m19-02-q2",
+      "type": "multiple-choice",
+      "question": "Pod с Dockerfile 'ENTRYPOINT /app/server' (без скобок). При rolling update клиенты получают connection refused. После 30s — Pod SIGKILL'ed. Что происходит и как починить?",
+      "options": [
+        { "id": "a", "text": "Сервер слишком медленный, нужен больший terminationGracePeriodSeconds" },
+        { "id": "b", "text": "PID 1 problem. Shell-form ENTRYPOINT без скобок — Docker запускает /bin/sh -c '/app/server'. /bin/sh становится PID 1, /app/server — child. SIGTERM от kubelet приходит в PID 1 = sh, sh не forwarding в child. server не знает что shutdown. После 30s — SIGKILL прибивает всех насильно, in-flight requests умирают. Fix: exec-form ENTRYPOINT с JSON array: ENTRYPOINT [\"/app/server\"] — Docker exec-ит server напрямую, server становится PID 1, получает SIGTERM. Или tini: ENTRYPOINT [\"/sbin/tini\", \"--\", \"/app/server\"]" },
+        { "id": "c", "text": "readinessProbe не настроена" },
+        { "id": "d", "text": "Нужно увеличить replicas" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PID 1 problem — одна из самых частых скрытых причин broken graceful shutdown. Shell-form ENTRYPOINT (без квадратных скобок) делает /bin/sh PID 1, app — child процесс. Shell получает SIGTERM, но не forwarding child. App не знает о shutdown и работает normally. После terminationGracePeriodSeconds kubelet шлёт SIGKILL (этот сигнал kernel-level, нельзя проигнорировать), который убивает весь PID namespace включая child. Connections обрываются abrupt. Fix variants: (1) Exec-form: ENTRYPOINT [\"/app/server\"] — Docker exec прямо. (2) tini как init: forwards signals, reaps zombies. (3) В entrypoint script — последняя строка 'exec /app/server' (exec замещает shell, не fork).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-02-q3",
+      "type": "true-false",
+      "question": "При получении SIGKILL приложение может выполнить cleanup code (close DB connections, flush logs).",
+      "correctAnswer": false,
+      "explanation": "SIGKILL (signal 9) — это kernel-level сигнал, который НЕ может быть intercepted или handled приложением. Kernel мгновенно прибивает процесс — никакой возможности выполнить cleanup. Все open file descriptors, sockets закрываются operating system (форcibly). Поэтому SIGTERM существует — это 'гуманный' сигнал, позволяющий app gracefully завершиться. В K8s SIGKILL приходит только после истечения terminationGracePeriodSeconds, если app не успел сам exit. Lesson: handle SIGTERM correctly, иначе данные могут быть corrupted/lost.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m19-02-q4",
+      "type": "multiple-choice",
+      "question": "Зачем нужен preStop hook со sleep 10, если приложение само correctly handles SIGTERM?",
+      "options": [
+        { "id": "a", "text": "Для запуска backup скриптов" },
+        { "id": "b", "text": "Чтобы избежать race condition между EndpointSlice removal и kube-proxy propagation. Когда Pod удаляется: (1) EndpointSlice controller убирает IP из endpoint — мгновенно в etcd. (2) ПАРАЛЛЕЛЬНО kubelet начинает SIGTERM pipeline. (3) kube-proxy на нодах watch EndpointSlice и rebuild iptables/IPVS rules — занимает 1-5s sync на каждой ноде. Без preStop: SIGTERM пришёл, app закрыл listener — НО kube-proxy на других нодах ЕЩЁ держит старые rules, отправляет трафик на dead Pod → connection refused. preStop sleep блокирует SIGTERM на 5-10s, давая kube-proxy time на propagate. После sleep — трафик уже не идёт, SIGTERM безопасен" },
+        { "id": "c", "text": "Чтобы Pod не удалился слишком быстро" },
+        { "id": "d", "text": "Для cleanup лог-файлов" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Race condition между controller-manager (EndpointSlice update) и kube-proxy (iptables/IPVS rebuild) — это distributed system проблема. controller-manager обновляет etcd мгновенно, но kube-proxy на каждой ноде должен это увидеть и применить. Между этими событиями есть window ~1-5s где трафик идёт на Pod, который уже SIGTERM-нут. preStop sleep — это синхронная задержка, которая откладывает SIGTERM, давая cluster time на propagate endpoint removal. Без preStop — даже идеальный SIGTERM handler в app не спасёт от dropped connections, потому что трафик продолжает приходить пока app уже завершается. Production-стандарт: preStop sleep 5-15s.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-02-q5",
+      "type": "multiple-choice",
+      "question": "Wrapper script /entrypoint.sh заканчивается строкой 'python /app/server.py'. Pod не shutdown gracefully. Что одной строкой исправит проблему?",
+      "options": [
+        { "id": "a", "text": "Заменить на 'exec python /app/server.py'" },
+        { "id": "b", "text": "Добавить '&' в конце для background" },
+        { "id": "c", "text": "Добавить 'sleep infinity'" },
+        { "id": "d", "text": "Удалить shebang" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Shell 'exec command' replaces current shell process с command — shell исчезает, command становится тем же PID. Без exec: shell fork-ит child процесс для python, остаётся PID 1, продолжает работать как parent. SIGTERM приходит в shell (PID 1), shell не forwarding. С exec: python получает PID shell-а (PID 1), SIGTERM приходит прямо python — он может handle. Также shell не остаётся в памяти как лишний процесс. 'exec' в shell — стандартный pattern для wrapper script в Docker entrypoint. Альтернатива на K8s level — ENTRYPOINT [\"/sbin/tini\", \"--\", \"/entrypoint.sh\"] (tini становится PID 1, forwarding signals). Но 'exec' проще и не требует extra binary.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

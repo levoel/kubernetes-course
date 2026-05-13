@@ -1,0 +1,140 @@
+{
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-exam" },
+  "questions": [
+    {
+      "id": "k8s-m02-exam-q1",
+      "type": "multiple-choice",
+      "question": "Через какую последовательность HTTP-запросов apiserver реализует `kubectl get pods --watch` после первичного LIST?",
+      "options": [
+        {"id": "a", "text": "GET /api/v1/pods?watch=true (без resourceVersion) — сервер автоматически использует последний"},
+        {"id": "b", "text": "GET /api/v1/pods?limit=500 → читаем resourceVersion → GET /api/v1/pods?watch=true&resourceVersion=<value>&allowWatchBookmarks=true с chunked transfer encoding"},
+        {"id": "c", "text": "WebSocket-соединение на /api/v1/watch/pods, через которое сервер шлёт JSON events"},
+        {"id": "d", "text": "Long polling — клиент каждые 5 секунд делает GET /api/v1/pods и сравнивает с предыдущим snapshot"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Правильный паттерн: сначала LIST (GET /api/v1/pods?limit=500) даёт snapshot и последний resourceVersion коллекции. Потом WATCH с тем же resourceVersion — сервер шлёт все события после этого revision. Транспорт — HTTP/1.1 chunked transfer (или HTTP/2 streaming), каждая строка тела ответа — отдельный event JSON. allowWatchBookmarks=true просит сервер периодически слать BOOKMARK events с актуальным resourceVersion (чтобы клиент мог переоткрыть watch с свежим anchor при разрыве). WebSocket не используется. Watch без resourceVersion работает, но создаёт race condition между LIST и WATCH.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-exam-q2",
+      "type": "multiple-choice",
+      "question": "В кластере с 5 etcd-узлами потеряны 3. Что произойдёт?",
+      "options": [
+        {"id": "a", "text": "Кластер продолжит работать в read-only режиме"},
+        {"id": "b", "text": "Write quorum (3) недостижим — все write запросы будут timeout, существующие Pod-ы продолжат работу но controllers замерят. Restore только из backup"},
+        {"id": "c", "text": "Автоматическое переключение в single-node режим на одном из живых узлов"},
+        {"id": "d", "text": "Один из живых узлов автоматически становится новым leader и продолжает работу"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Quorum для 5 узлов = 3. Если живо только 2 — quorum недостижим. etcd блокирует write полностью (нельзя сохранить новые изменения без quorum, иначе нарушается consistency). Leader election тоже не работает без quorum. kube-apiserver продолжает обслуживать read из watch-cache (in-memory), но write — 500/timeout. Существующие Pod-ы на нодах живут (kubelet не зависит от etcd напрямую), но controllers замирают — нельзя создать новые Pod-ы взамен упавших, нельзя обновить Deployment, и т.д. Восстановление возможно только если хотя бы один из 3 потерянных вернётся — quorum восстановится. Иначе — restore из etcd backup.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-exam-q3",
+      "type": "multiple-choice",
+      "question": "Что произойдёт, если ValidatingAdmissionPolicy (CEL-based) отклонит Pod, но MutatingWebhook уже модифицировал его, добавив sidecar?",
+      "options": [
+        {"id": "a", "text": "Pod создаётся без sidecar — validating работает после mutating"},
+        {"id": "b", "text": "Запрос отклоняется. Сериализация в etcd не происходит — mutations всех webhooks отбрасываются. Клиент получает ошибку с reason из validating policy"},
+        {"id": "c", "text": "Pod создаётся с sidecar — mutating уже применён, validating игнорируется"},
+        {"id": "d", "text": "Apiserver автоматически откатывает mutating, потом пробует ещё раз без него"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Admission pipeline: Mutating → Schema validation → Validating → Put в etcd. Если на любом этапе deny — запись в etcd НЕ происходит. Mutations накапливаются in-memory во время обработки запроса, но применяются только если все стадии прошли успешно. Если validating говорит deny — все изменения от mutating webhook-ов теряются (они не сохранились нигде). Клиент получает HTTP ошибку (400/403) с reason из конкретного admission plugin / webhook. Это правильное поведение — гарантия атомарности: либо итоговый (после всех mutations) объект валиден и записывается, либо ничего не происходит.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-exam-q4",
+      "type": "multiple-choice",
+      "question": "Pod имеет podAntiAffinity с topologyKey=kubernetes.io/hostname (required), label app=web, и кластер из 4 нод. Сколько Pod-ов одного и того же Deployment с этим anti-affinity и replicas=5 будет запланировано?",
+      "options": [
+        {"id": "a", "text": "5 — anti-affinity по hostname не блокирует, если есть достаточно нод"},
+        {"id": "b", "text": "4 — по одному на каждую ноду, 5-й остаётся Pending Unschedulable"},
+        {"id": "c", "text": "1 — anti-affinity не позволяет иметь больше одного Pod-а с этим label"},
+        {"id": "d", "text": "0 — Deployment не пройдёт admission validation"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "podAntiAffinity с topologyKey=kubernetes.io/hostname означает: не более одного Pod-а с матчинг labels на каждой ноде. В кластере 4 ноды — можно поместить 4 Pod-а (по одному на ноду). 5-й Pod не имеет куда пойти — остаётся Pending со statusReason=Unschedulable, message указывает на podAntiAffinity. Решения: 1) использовать preferred вместо required; 2) добавить нод в кластер; 3) использовать topologySpreadConstraints вместо anti-affinity (более гибкий). Это типичный gotcha — required anti-affinity легко создаёт stuck pods, особенно при автомасштабировании.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-exam-q5",
+      "type": "multiple-choice",
+      "question": "Как ReplicaSetController реагирует на ручное удаление одного из своих Pod-ов через `kubectl delete pod nginx-7d4-abc`?",
+      "options": [
+        {"id": "a", "text": "Никак — Pod удаляется, replicas уменьшается до actual count"},
+        {"id": "b", "text": "Видит изменение через informer cache (DELETED event), сравнивает desired replicas с actual, создаёт новый Pod через POST на apiserver с новым random suffix"},
+        {"id": "c", "text": "Запрещает удаление через admission webhook"},
+        {"id": "d", "text": "Удаляет всю ReplicaSet и создаёт новую с нуля"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Reconcile loop: ReplicaSetController через informer видит DELETED event для Pod. Это триггерит reconcile конкретного ReplicaSet (Pod owned by него — определяется через ownerReferences). В reconcile функции: читает .spec.replicas (например, 3), считает живых Pod-ов с matching label selector (теперь 2), нужно создать 1. POST /api/v1/namespaces/<ns>/pods с новым Pod-объектом (имя <rs>-<random5>, ownerReferences на этот RS). scheduler потом подберёт ему ноду. Это level-triggered подход: actual state стремится к desired state независимо от того, как был достигнут diff. Поэтому 'удалить Pod' через kubectl — недостаточный способ выгнать workload, нужно удалить владельца (Deployment).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-exam-q6",
+      "type": "multiple-choice",
+      "question": "Какая запись в iptables создаётся kube-proxy для Service ClusterIP=10.96.123.45 port=80 с тремя ready endpoint-ами?",
+      "options": [
+        {"id": "a", "text": "Одно правило DROP, чтобы скрыть Service от ICMP probes"},
+        {"id": "b", "text": "Chain KUBE-SERVICES с правилом match dst=10.96.123.45:80 → jump KUBE-SVC-<hash>; chain KUBE-SVC-<hash> с тремя --mode random --probability правилами, каждое jumps на KUBE-SEP-<hash>; chain KUBE-SEP-<hash> с DNAT на Pod IP:port"},
+        {"id": "c", "text": "Одно правило в FORWARD chain с REJECT для всех Pod-ов кроме endpoint-ов"},
+        {"id": "d", "text": "Записи в filter table, разрешающие трафик от source Pod-ов"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Структура iptables правил kube-proxy в nat table: PREROUTING → KUBE-SERVICES → match dst=ClusterIP:port → jump KUBE-SVC-<hash> → один из --mode random --probability правил → jump KUBE-SEP-<hash> → DNAT на конкретный Pod IP:port. Probability cascade обеспечивает равное распределение: первое правило 1/3=0.333, второе 1/2=0.5 от оставшихся, третье — fallback. KUBE-SEP-<hash> также содержит MARK для MASQUERADE при hairpin (когда source-Pod = destination-Pod). Дополнительно KUBE-MARK-MASQ для outbound трафика от service. Это всё генерируется kube-proxy при WATCH events от EndpointSlices.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-exam-q7",
+      "type": "true-false",
+      "question": "Когда вы делаете `ping ClusterIP` на ноде Kubernetes, вы получаете ответ от случайно выбранного Pod-а сервиса через iptables DNAT.",
+      "correctAnswer": false,
+      "explanation": "Неверно. ping использует ICMP, а правила iptables/IPVS kube-proxy для Services работают только на TCP/UDP с указанным портом. Для ICMP echo request DNAT не применяется — пакет идёт по обычным routing rules и в итоге не находит, кого спросить (ClusterIP не назначен ни одному интерфейсу). Поэтому ping возвращает 'no answer'. Но curl на ClusterIP:port работает — TCP пакет matches dst+port в KUBE-SERVICES, DNAT-ится на endpoint Pod. Это типичная причина для confusion: разработчик пингует ClusterIP, видит 'no response', думает что Service сломан. На самом деле Service работает, просто не отвечает на ICMP.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m02-exam-q8",
+      "type": "multiple-choice",
+      "question": "Как реализован leader election в kube-controller-manager (и других компонентах) в современном Kubernetes (v1.20+)?",
+      "options": [
+        {"id": "a", "text": "Через etcd lease напрямую — каждый инстанс держит etcd-lease с TTL"},
+        {"id": "b", "text": "Через coordination.k8s.io/v1 Lease объект в apiserver: holderIdentity, leaseDurationSeconds, renewTime; лидер обновляет renewTime каждые ~10 сек, standby пытаются claim при истечении"},
+        {"id": "c", "text": "Через ZooKeeper, который должен быть развёрнут рядом"},
+        {"id": "d", "text": "Через консенсус всех 3 инстансов — Raft-подобный протокол"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Leader election в современном K8s реализован через coordination.k8s.io/v1 Lease объект (с v1.14+ available, с v1.20+ default). Структура: name=kube-controller-manager в kube-system namespace; .spec.holderIdentity = уникальный per-instance ID; leaseDurationSeconds=15; renewTime обновляется лидером каждые ~10 сек через PUT с optimistic concurrency (resourceVersion). Standby инстансы каждые 2 сек проверяют lease — если renewTime + leaseDuration < now, пытаются claim. До этого использовались endpoints/configmap-based locks (хак через annotation 'control-plane.alpha.kubernetes.io/leader'), сейчас deprecated.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-exam-q9",
+      "type": "multiple-choice",
+      "question": "Что произойдёт с Deployment-объектом, если поставить ему `kubectl delete deployment myapp --cascade=orphan`?",
+      "options": [
+        {"id": "a", "text": "Удалится Deployment, ReplicaSet и Pod-ы — это default поведение"},
+        {"id": "b", "text": "Удалится только Deployment, ReplicaSet и Pod-ы останутся работать как сироты (без owner-а). ReplicaSetController продолжит держать replicas Pod-ов"},
+        {"id": "c", "text": "Команда вернёт ошибку — orphan не разрешён для Deployment-ов"},
+        {"id": "d", "text": "Deployment не удалится, но переименуется в myapp-orphan"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "--cascade=orphan убирает ownerReferences с дочерних объектов перед удалением owner-а. Deployment удаляется. ReplicaSet myapp-<hash> теряет ownerReferences на Deployment, остаётся жить (но Deployment его уже не управляет). ReplicaSetController продолжит поддерживать его replicas — Pod-ы останутся работать. Это полезно для migration: вы хотите заменить Deployment на StatefulSet или другой контроллер без даунтайма. Делаете cascade=orphan, потом создаёте новый контроллер с adopting label selector. Default (cascade=background) удаляет все дочерние объекты в фоне.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-exam-q10",
+      "type": "multiple-choice",
+      "question": "Какая последовательность событий происходит между `kubectl apply -f deployment.yaml` (3 реплики) и `kubectl get pods` показывающим 3 Running Pod-а?",
+      "options": [
+        {"id": "a", "text": "kubectl создаёт Pod-ы напрямую через apiserver"},
+        {"id": "b", "text": "kubectl POST Deployment → DeploymentController создаёт ReplicaSet → ReplicaSetController создаёт 3 Pod (nodeName пустой) → scheduler bind на 3 ноды → kubelet на каждой ноде pull image, create Pod sandbox через CRI, run контейнеры через runc, update .status"},
+        {"id": "c", "text": "Scheduler создаёт Pod-ы, kubelet их регистрирует, apiserver принимает финальные объекты"},
+        {"id": "d", "text": "kube-controller-manager сразу создаёт Pod-ы и binding в одной транзакции"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Полная цепочка для Deployment: 1) kubectl POST /apis/apps/v1/namespaces/<ns>/deployments — apiserver проходит authN/authZ/admission, пишет Deployment в etcd. 2) DeploymentController через informer видит новый Deployment, создаёт ReplicaSet с ownerReferences на Deployment. 3) ReplicaSetController видит новый RS, создаёт N Pod-объектов (POST /api/v1/pods) с ownerReferences на RS, .spec.nodeName пустой. 4) scheduler watch-ит unscheduled Pod-ы, для каждого делает filtering+scoring, POST /pods/<name>/binding с выбранной нодой. 5) kubelet на каждой ноде через watch видит Pod с своим nodeName, запускает: PullImage через CRI ImageService, RunPodSandbox через RuntimeService (с CNI plugin для сети), CreateContainer+StartContainer для каждого container. 6) PATCH .status периодически обновляет состояние. Шесть процессов, ни один не вызывает другой напрямую — всё через apiserver и watch-streams.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

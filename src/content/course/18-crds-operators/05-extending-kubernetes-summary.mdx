@@ -1,0 +1,202 @@
+---
+title: "Summary: способы расширить Kubernetes"
+description: "Шесть механизмов расширения K8s: CRD/Operator, Aggregated API, Admission webhooks, Auth webhooks, CSI/CNI/CRI plugins. Когда что выбирать, discovery через kubectl api-resources, и почему extensibility — killer feature Kubernetes."
+order: 5
+difficulty: "intermediate"
+estimatedTime: 18
+topics: ["extension", "CRD", "operator", "admission", "aggregated API", "CSI", "CNI", "CRI"]
+---
+
+# Summary: способы расширить Kubernetes
+
+Большая часть «полезного», что ставят в production-кластер, — расширения, а не built-in компоненты. cert-manager, Prometheus, Istio, ArgoCD, Linkerd, External Secrets, KEDA, Strimzi — всё это extensions. Этот урок собирает все шесть механизмов расширения Kubernetes в один граф решений и даёт ясные критерии: «у меня есть задача X, какой механизм мне подходит?».
+
+---
+
+## Шесть механизмов расширения Kubernetes
+
+1. **CRD + Custom Controller (Operator)** — 99% случаев. Декларативный новый kind в API + Pod-controller, реконсилирующий состояние.
+2. **Aggregated API server** — отдельный API server рядом с kube-apiserver. Для случаев, когда нужно custom storage или нестандартные subresources.
+3. **Admission webhooks** (mutating и validating) — middleware между authn/authz и записью в etcd. Для validation/mutation на admission time.
+4. **Authentication webhooks** — custom authentication (token validators). Если корпоративная identity не покрывается built-in OIDC.
+5. **Authorization webhooks** — custom authorization (Sentinel, OPA-style RBAC поверх external policy engine).
+6. **CSI / CNI / CRI / Device plugins** — расширения для storage drivers, network plugins, container runtimes, hardware devices (GPU, FPGA, RDMA).
+
+<DiagramContainer title="Карта механизмов расширения Kubernetes" color="violet">
+  <FlowColumn>
+    <FlowRow>
+      <DataBox label="CRD + Operator" tooltip="Декларативный новый resource type через CustomResourceDefinition + custom controller. 99% всех extensions: cert-manager, Prometheus, ArgoCD, Istio, Strimzi, операторы баз данных.">
+        99% extensions
+      </DataBox>
+      <DataBox label="Aggregated API" tooltip="Отдельный API server, проксируется kube-apiserver через APIService. Для custom storage или специальных subresources. Примеры: metrics-server, custom-metrics-apiserver, KubeVirt subresources.">
+        custom storage
+      </DataBox>
+      <DataBox label="Admission webhooks" tooltip="Mutating / Validating webhooks через MutatingWebhookConfiguration / ValidatingWebhookConfiguration. ValidatingAdmissionPolicy (CEL) с v1.30 для simple cases. Примеры: Istio injector, Kyverno, OPA Gatekeeper.">
+        policy / mutation
+      </DataBox>
+    </FlowRow>
+    <FlowRow>
+      <DataBox label="Auth webhooks" tooltip="Authentication webhook (--authentication-token-webhook-config-file) — для custom token validators. Authorization webhook (--authorization-webhook-config-file) — для policy engine вне RBAC. Реже встречаются.">
+        custom identity / RBAC
+      </DataBox>
+      <DataBox label="CSI / CNI / CRI" tooltip="Container Storage Interface — storage drivers (AWS EBS, Ceph, Longhorn). Container Network Interface — networking (Calico, Cilium, Flannel). Container Runtime Interface — runtimes (containerd, CRI-O). Это infrastructure plugins, не application extensions.">
+        infra plugins
+      </DataBox>
+      <DataBox label="Device plugins" tooltip="Device Plugin API — для exposing hardware resources в кластере: NVIDIA GPU, AMD GPU, RDMA NICs, FPGA, TPU. kubelet регистрирует devices, scheduler учитывает их в resources.requests.">
+        hardware
+      </DataBox>
+    </FlowRow>
+  </FlowColumn>
+</DiagramContainer>
+
+---
+
+## Decision tree: какой механизм для какой задачи
+
+| Задача | Механизм | Пример инструмента |
+|---|---|---|
+| Управлять stateful-приложением в K8s (БД, message broker, ML platform) | **Operator (CRD + controller)** | CloudNative-PG, Strimzi, KubeRay |
+| Автоматизировать TLS-сертификаты | **Operator** | cert-manager |
+| GitOps (declarative deploy из Git) | **Operator** | ArgoCD, Flux |
+| Service mesh | **Operator + sidecar injection (mutating webhook)** | Istio, Linkerd |
+| Enforce policy при creation (require labels, deny `:latest`, etc) | **Admission webhook** или **ValidatingAdmissionPolicy** | Kyverno, OPA Gatekeeper, VAP |
+| Pod Security Standards | **Built-in admission (PodSecurity)** | в kube-apiserver, namespace labels |
+| Image verification (cosign signatures) | **Admission webhook** или **Operator** | Kyverno (verifyImages), Sigstore Policy Controller |
+| Sidecar injection | **Mutating webhook** | Istio, Linkerd, OpenTelemetry Operator |
+| Sync secrets из external store (Vault, AWS SM) | **Operator** | External Secrets Operator, Vault Agent Injector |
+| Provisioning cloud-ресурсов через K8s API | **Operator** | Crossplane, AWS Controllers for K8s (ACK) |
+| Custom metrics для HPA | **Aggregated API** | Prometheus Adapter, KEDA (Operator + AAS) |
+| Custom storage backend для своего API | **Aggregated API** | KubeVirt subresources, service catalog |
+| New container runtime | **CRI plugin** | containerd, CRI-O, gVisor, Kata |
+| New CNI plugin | **CNI plugin** | Calico, Cilium, Flannel, AWS VPC CNI |
+| New storage driver | **CSI plugin** | EBS CSI, Ceph CSI, Longhorn |
+| Expose GPU/FPGA в кластере | **Device plugin** | NVIDIA Device Plugin, AMD GPU Plugin |
+| Custom auth provider | **Authentication webhook** | Pinniped, dex (через OIDC), кастомные SSO |
+| Custom RBAC engine | **Authorization webhook** | OPA через webhook (вместо Gatekeeper), Pomerium |
+
+---
+
+## Discovery: что установлено в кластере
+
+Все extension механизмы оставляют следы в API server discovery — `kubectl api-resources` показывает всё:
+
+```bash
+# Полный список — built-in + CRDs + aggregated
+kubectl api-resources
+
+# Только CRDs
+kubectl get crd
+
+# Только определённая group (всё в этой group — либо built-in, либо CRD, либо AAS)
+kubectl api-resources --api-group=cert-manager.io
+kubectl api-resources --api-group=metrics.k8s.io
+
+# Webhook configurations
+kubectl get mutatingwebhookconfigurations
+kubectl get validatingwebhookconfigurations
+kubectl get validatingadmissionpolicy
+kubectl get validatingadmissionpolicybinding
+
+# Aggregated APIs
+kubectl get apiservice                 # status Available покажет, какие работают
+kubectl get apiservice | grep -v Local # только aggregated
+
+# CSI drivers
+kubectl get csidriver
+kubectl get csinode
+
+# Device plugins регистрируются через kubelet — проверить через node capacity
+kubectl describe node | grep -A 10 Capacity
+# Capacity: nvidia.com/gpu: 4 — есть Device Plugin для NVIDIA
+```
+
+---
+
+## Почему extensibility — это killer feature K8s
+
+Сравнение с предшественниками:
+
+- **Apache Mesos** — мощный планировщик, но extensibility — через Mesos frameworks (Marathon, Chronos), каждый — свой dialect. Нет единого API для third-party.
+- **Docker Swarm** — простой и закрытый. Extensions через Swarm plugins ограничены networking/storage.
+- **HashiCorp Nomad** — конкурент K8s по orchestration; имеет plugin system, но экосистема меньше.
+
+Kubernetes выиграл потому, что **дал universal extension API**: любой vendor может написать operator под свой продукт, и пользователи получают единообразный интерфейс — `kubectl get <my-thing>`. Это превратило K8s в **универсальный control plane**: не «оркестратор контейнеров», а «декларативная платформа для любых ресурсов». Crossplane даже provisioning AWS S3 buckets через K8s API делает.
+
+<Callout type="note">
+Бизнес-эффект extensibility: на 2026 год CNCF landscape содержит более **1500 проектов**, многие из которых — операторы или admission webhooks для специфичных доменов (ML, edge, security, compliance, finops). Без CRD-механизма ни одного из них не существовало бы в текущем виде.
+</Callout>
+
+---
+
+## CKAD task examples
+
+Типичные задачи на экзамене (или production) по теме extension:
+
+1. **Discover, что в кластере установлено**:
+   ```bash
+   kubectl get crd
+   kubectl api-resources | grep -v 'true' | head -50  # фильтр built-in
+   kubectl get apiservice | grep -v Local
+   ```
+
+2. **Найти CR instances данного типа**:
+   ```bash
+   kubectl get certificates -A
+   kubectl get prometheuses -A
+   kubectl get applications -n argocd
+   ```
+
+3. **Понять, почему CR не реконсилируется**:
+   ```bash
+   # Описание CR — что в .status?
+   kubectl describe certificate my-cert
+   # Если status пустой / Pending → controller не работает
+   kubectl get deployment -A | grep -i controller
+   kubectl logs -n cert-manager deployment/cert-manager --tail=100
+   ```
+
+4. **Диагностика admission блока**:
+   ```bash
+   # 'Error from server: admission webhook denied: ...' — ясно из текста
+   kubectl create -f my-deployment.yaml
+   # 'admission webhook "policy.kyverno.io" denied the request: require-labels'
+   ```
+
+5. **Diagnose metrics-server**:
+   ```bash
+   kubectl top pod  # Error: Metrics API not available
+   kubectl get apiservice v1beta1.metrics.k8s.io  # Available=False
+   kubectl logs -n kube-system deployment/metrics-server
+   ```
+
+---
+
+## Killer-моменты
+
+- **CRD + Operator покрывают 99% задач**. Прежде чем рассматривать AAS / authn-webhook / etc — проверь, можно ли решить через CRD.
+- **Все extension механизмы интегрированы в discovery**. `kubectl api-resources` показывает built-in рядом с CRDs рядом с aggregated. Пользователю не нужно знать, как именно реализован resource.
+- **Extensibility — это причина победы Kubernetes**. Crossplane делает K8s universal control plane; cert-manager + Prometheus Operator + ArgoCD делают K8s self-contained platform. Без extension механизмов это был бы просто оркестратор контейнеров.
+- **Расширения тоже могут сломать кластер**. Webhook с `failurePolicy: Fail` и упавшим Pod-ом блокирует все matching requests. Сложный operator с багом может удалить нужный StatefulSet. К extensions нужно относиться как к production code.
+- **CKAD требует discovery скиллы, не development**. Знать команды `kubectl get crd`, `kubectl api-resources`, читать `.status` CR — всё, что нужно.
+
+---
+
+<KnowledgeCheck
+  question="Команда выбирает: реализовать новый workflow для деплоя ML моделей. Какой extension механизм лучше всего подходит и почему?"
+  answer="CRD + Operator. Создать CRD MLModel с полями spec.modelURI, spec.framework (pytorch/tf), spec.replicas, spec.resources.gpu — это desired state. Operator watches MLModel объекты и создаёт нужные built-in ресурсы: Deployment с GPU requests, Service для inference, HPA для autoscaling, ConfigMap с model config. Status.conditions показывает Ready/NotReady. Это classic operator pattern. Aggregated API не нужен — данные простые и помещаются в etcd. Admission webhook не нужен сам по себе (он мог бы дополнить — например, validate, что spec.framework только из whitelist), но это secondary. CSI/CNI совершенно не подходят — это infrastructure plugins. Operator — правильный ответ для 'declarative app management'."
+/>
+
+<KnowledgeCheck
+  question="После apply нового Deployment в namespace production получаешь error 'admission webhook denied: missing label cost-center'. Что это и куда смотреть?"
+  answer="Сработал validating admission webhook, который проверяет, что Deployments в namespace production имеют label cost-center. Это policy enforcement (вероятно через Kyverno, OPA Gatekeeper, или custom ValidatingAdmissionPolicy). Чтобы найти источник: (1) kubectl get validatingwebhookconfigurations — список webhook configs, читать rules, какая соответствует Deployments. (2) kubectl get validatingadmissionpolicy и validatingadmissionpolicybinding — если используется VAP. (3) kubectl get clusterpolicy если Kyverno. Fix — добавить label cost-center: 'my-team' в metadata.labels Deployment и Pod template. Это типичный policy-driven workflow: компания хочет cost attribution, поэтому требует label у всех workloads."
+/>
+
+<KnowledgeCheck
+  question="В чём практическая разница между CRD-based extension и Aggregated API server для пользователя, который пишет kubectl команды?"
+  answer="Никакой — кроме небольших нюансов. Discovery (kubectl api-resources, kubectl explain) работает одинаково. CRUD (get, create, delete, watch) — одинаково. RBAC применяется одинаково. Различия только в edge cases: (1) AAS может иметь нестандартные subresources, недоступные в CRD (например, kubectl virt console для KubeVirt VM). (2) AAS может падать независимо от kube-apiserver — kubectl get на эту group вернёт 503, в то время как CRD-based resources работают, пока kube-apiserver работает. (3) Производительность под высокой нагрузкой: AAS может быть оптимизированнее, но это редко заметно. С точки зрения user experience kubectl команды — extensions выглядят как built-in, и в этом сила: единый API, единый CLI."
+/>
+
+<KnowledgeCheck
+  question="Назови три причины, почему extensibility сделала Kubernetes стандартом, а не Mesos / Swarm / Nomad."
+  answer="(1) Универсальный API. CRD позволяет любому vendor написать operator под свой продукт, и пользователи получают единообразный kubectl-интерфейс. Это создало network effect: каждый новый operator укрепляет ecosystem. Mesos требовал писать framework — другой API на каждый use case. (2) Декларативная extension model. CRD — это declarative YAML, не imperative код. Это резко снижает barrier to entry: чтобы добавить простой ресурс не нужно писать API сервер с нуля. (3) Composable extensions. Operator + admission webhook + aggregated API + CNI/CSI работают независимо и комбинируются. cert-manager + Istio + ArgoCD ставятся на один кластер без конфликтов, потому что они operate на разных уровнях. Mesos / Swarm — closed model: extension только через утверждённые plugins, ограниченный scope, vendor lock-in."
+/>

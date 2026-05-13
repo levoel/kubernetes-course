@@ -1,0 +1,57 @@
+{
+  "lessonSlug": "01-kubernetes-landscape/02-kubernetes-vs-alternatives",
+  "moduleId": "01-kubernetes-landscape",
+  "_meta": { "idPrefix": "k8s-m01-02" },
+  "questions": [
+    {
+      "id": "k8s-m01-02-q1",
+      "type": "multiple-choice",
+      "question": "В каком из сценариев выбор Kubernetes наименее оправдан?",
+      "options": [
+        { "id": "a", "text": "Команда из 15 разработчиков с 30 микросервисами и многократными деплоями в день" },
+        { "id": "b", "text": "Гибридная инфраструктура: часть нагрузки в AWS, часть в собственном датацентре, манифесты переносимы" },
+        { "id": "c", "text": "Один stateless API-сервис на стартапе с командой из трёх человек без выделенного DevOps-инженера" },
+        { "id": "d", "text": "ML-платформа с batch-задачами и long-running serving в общем resource pool с 50 командами" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Сценарий (c) — типичный анти-паттерн. Один stateless сервис в маленькой команде без выделенного DevOps-инженера: systemd + nginx или Docker Compose на ВМ закрывают задачу за день, при этом операционная нагрузка кластера (обновления control plane, мониторинг etcd, networking troubleshooting) ляжет на разработчиков и будет отвлекать их от продукта. Кривая обучения K8s для команды займёт месяцы. Сценарии (a), (b), (d) — наоборот, классические оправданные кейсы: микросервисный масштаб (15+ сервисов, частые деплои) даёт выгоду от RollingUpdate, service discovery, namespaces; гибридная инфраструктура — основная причина выбора K8s как абстракции над инфраструктурой; multi-team ML-платформа с общим resource pool — то, для чего K8s проектировался изначально (Borg делал именно это в Google).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-02-q2",
+      "type": "multiple-choice",
+      "question": "Какое утверждение про managed Kubernetes сервисы (EKS, GKE, AKS) неверно?",
+      "options": [
+        { "id": "a", "text": "Облачный провайдер берёт на себя control plane: kube-apiserver, etcd, scheduler, controller-manager" },
+        { "id": "b", "text": "Версия Kubernetes в managed сервисах обычно отстаёт от upstream на 1-3 минорных релиза" },
+        { "id": "c", "text": "Managed-кластеры всегда совместимы с любыми CNI-плагинами на выбор пользователя" },
+        { "id": "d", "text": "Манифесты, написанные для kind или vanilla K8s, в большинстве случаев переносятся на managed K8s без правок" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Утверждение (c) неверно. Managed-кластеры обычно используют CNI, который выбрал провайдер: EKS — AWS VPC CNI (или Cilium через add-on с 2024), GKE — gke-netd / GKE Dataplane V2, AKS — Azure CNI. Эти CNI глубоко интегрированы с networking облака (ENIs на AWS, VPC routes на GCP) и не заменяются на произвольный Calico/Weave без потери функций. Можно установить другой CNI как secondary, но не заменить основной. Утверждения (a), (b), (d) корректны: provider действительно управляет control plane (это и есть смысл 'managed'); типичный лаг — N-1 / N-2; манифесты Kubernetes переносимы, потому что API стандартен — это и есть преимущество CNCF-conformant distributions.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-02-q3",
+      "type": "multiple-choice",
+      "question": "Какая Kubernetes distribution лучше всего подходит для локального CI и быстрых интеграционных тестов?",
+      "options": [
+        { "id": "a", "text": "OpenShift OKD — потому что у него самая полная feature-matrix" },
+        { "id": "b", "text": "kind (Kubernetes in Docker) — стартует за ~30 секунд, поддерживает multi-node, контейнеры узлов вместо ВМ" },
+        { "id": "c", "text": "Vanilla Kubernetes через kubeadm — потому что максимально близок к production" },
+        { "id": "d", "text": "Rancher RKE2 — потому что у него встроенный UI для управления" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kind (Kubernetes in Docker) — лучший выбор для CI и локальной разработки. Узлы — это Docker-контейнеры (а не ВМ как у minikube), что даёт быстрый старт (около 30 секунд), низкое потребление памяти, и поддержку multi-node кластера на одной машине. CNCF-conformant: те же API, что и в production. (a) OpenShift OKD — энтерпрайз-distribution с тяжёлыми defaults, не для CI. (c) kubeadm требует ВМ или физических машин, медленный setup, лишний overhead для тестов. (d) Rancher RKE2 — для управления множеством кластеров, не для CI. minikube — близкий конкурент kind, но медленнее (запускает VM, а не Docker), хорош для туториалов, но не для CI.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-02-q4",
+      "type": "true-false",
+      "question": "Docker Swarm и Kubernetes функционально эквивалентны: оба поддерживают service discovery, rolling updates, HPA-style автомасштабирование и multi-cluster federation.",
+      "correctAnswer": false,
+      "explanation": "Утверждение неверно. Docker Swarm и Kubernetes — оба multi-host оркестраторы и оба делают service discovery и базовые rolling updates, но функциональная глубина различается принципиально. Swarm НЕ имеет встроенного HPA-style autoscaling (только manual scale), слабая RBAC по сравнению с K8s RBAC API, нет CRDs / operators pattern, нет mature ecosystem (CNCF Landscape для Swarm — почти пусто). Сам Swarm с 2018 года почти не развивается — Docker компания перенесла фокус на Docker Desktop и Enterprise, а коммьюнити перетекло в K8s. Multi-cluster federation в Swarm отсутствует. Kubernetes — на порядок более функционален и продолжает активно развиваться (3 минорных релиза в год). Swarm подходит для простых homelab и legacy-проектов, но не функционально эквивалентен K8s.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

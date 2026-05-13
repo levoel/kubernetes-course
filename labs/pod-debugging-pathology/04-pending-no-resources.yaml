@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: broken-04-pending
+  namespace: debug-lab
+  labels:
+    case: "04"
+    issue: "unschedulable"
+spec:
+  containers:
+    - name: huge
+      image: nginx:1.27
+      resources:
+        # 100 GiB памяти на kind-кластере — никакой node не подойдёт.
+        # Scheduler не сможет разместить → Pending forever.
+        requests:
+          cpu: "8"
+          memory: 100Gi
+        limits:
+          cpu: "8"
+          memory: 100Gi

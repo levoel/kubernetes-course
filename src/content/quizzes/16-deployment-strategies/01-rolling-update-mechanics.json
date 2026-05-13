@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "16-deployment-strategies/01-rolling-update-mechanics",
+  "moduleId": "16-deployment-strategies",
+  "_meta": {
+    "idPrefix": "k8s-m16-01",
+    "description": "Use IDs: k8s-m16-01-q1, k8s-m16-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m16-01-q1",
+      "type": "multiple-choice",
+      "question": "Deployment с replicas=10, maxSurge=2, maxUnavailable=1. Сколько Pod-ов МАКСИМУМ существует одновременно во время rolling update и сколько МИНИМУМ Available?",
+      "options": [
+        { "id": "a", "text": "Max 12, min 9 — Pod count <= replicas + maxSurge, Available count >= replicas - maxUnavailable" },
+        { "id": "b", "text": "Max 13, min 8 — оба параметра складываются с replicas" },
+        { "id": "c", "text": "Max 10, min 10 — параметры применяются только при scale, не rolling update" },
+        { "id": "d", "text": "Max 11, min 10 — только maxSurge применяется к Pod count" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "DeploymentController поддерживает два инварианта во время rolling update: (1) Pod count (старые + новые) <= replicas + maxSurge = 10 + 2 = 12. (2) Available Pod count >= replicas - maxUnavailable = 10 - 1 = 9. Controller балансирует: создаёт новые до 12 одновременных, ждёт ready, убивает старые до сохранения 9 Available. Это математические инварианты, не imperative-шаги — controller реагирует на каждое изменение статуса, поддерживая инварианты.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-01-q2",
+      "type": "multiple-choice",
+      "question": "Что произойдёт если в Deployment поставить spec.strategy.rollingUpdate.maxSurge=0 и maxUnavailable=0?",
+      "options": [
+        { "id": "a", "text": "Rolling update будет атомарным: все Pods меняются одновременно за один реconcile loop" },
+        { "id": "b", "text": "API server отклонит конфигурацию валидацией: одно из значений должно быть > 0, иначе controller был бы заблокирован (нельзя создать новый Pod, нельзя удалить старый)" },
+        { "id": "c", "text": "Rollout будет работать, но очень медленно (фактически блокируется)" },
+        { "id": "d", "text": "K8s автоматически использует defaults 25% если оба 0" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "maxSurge=0 + maxUnavailable=0 = deadlock. Pod count <= replicas + 0 = replicas (нельзя создать новый сверх). Available count >= replicas - 0 = replicas (нельзя убить ни одного). Controller не может сделать ни одного шага rolling update. API-сервер отклоняет такую конфигурацию валидацией. Хотя бы один из двух должен быть > 0. Самая безопасная no-downtime: maxSurge=1, maxUnavailable=0 — создаёт нового, ждёт ready, убивает старого.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-01-q3",
+      "type": "true-false",
+      "question": "Без readinessProbe rolling update безопасен, потому что K8s использует Phase=Running как сигнал готовности Pod-а.",
+      "correctAnswer": false,
+      "explanation": "Phase=Running означает что main process контейнера запустился, но НЕ означает что приложение готово принимать трафик. В первые секунды приложения обычно идёт инициализация (warmup кешей, JIT compile, открытие connections к DB, миграции). Без readinessProbe DeploymentController считает Pod ready как только Phase=Running и сразу идёт убивать старый. Service тоже добавит новый Pod в endpoints. Клиенты получают 500/timeout, пока приложение не доинициализируется. Решение: readinessProbe (HTTP /healthz, TCP socket check) — Pod становится Ready только после успешной probe. Production: readinessProbe обязательна для любого Pod, принимающего трафик.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-01-q4",
+      "type": "multiple-choice",
+      "question": "minReadySeconds=15 — что это значит и какой реальный production-сценарий это решает?",
+      "options": [
+        { "id": "a", "text": "Pod должен быть Ready=True непрерывно дольше 15 секунд, чтобы считаться Available. Защищает от Pod-ов которые быстро становятся Ready, но падают в первые секунды работы (cold caches, leader election still ongoing, connection pool пустой)" },
+        { "id": "b", "text": "Pod должен ждать 15 секунд после старта перед запуском readiness probe" },
+        { "id": "c", "text": "Maximum время на startup Pod — если за 15 секунд не Ready, считается failed" },
+        { "id": "d", "text": "Минимальное время между rolling update шагами" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "minReadySeconds — это страховка против flaky readiness. Pod считается Available только когда он Ready=True НЕПРЕРЫВНО дольше minReadySeconds. Если в течение этого периода Ready перейдёт в False — таймер сбрасывается. Production-сценарий: приложение запускается за 2 секунды (Ready=True), но первые 10 секунд работает на cold caches и иногда падает. Без minReadySeconds controller сразу после Ready=True идёт убивать следующий старый Pod — через 5 секунд новый Pod падает, Available count <= replicas - maxUnavailable, controller замирает, но трафик уже сломан. С minReadySeconds=15 controller ждёт стабильности — если за 15с Pod ни разу не упал, он действительно готов.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-01-q5",
+      "type": "multiple-choice",
+      "question": "Deployment.spec.template изменён (новый image). Какой объект K8s создаёт ПЕРВЫМ в начале rolling update?",
+      "options": [
+        { "id": "a", "text": "Новый Pod с новым image" },
+        { "id": "b", "text": "Новый ReplicaSet с новым template и replicas=0, потом постепенно scale up" },
+        { "id": "c", "text": "Сам Deployment пересоздаётся" },
+        { "id": "d", "text": "Service обновляет endpoints" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Иерархия: Deployment owns ReplicaSets, ReplicaSet owns Pods. DeploymentController при изменении spec.template НЕ создаёт Pods напрямую. Он создаёт новый ReplicaSet (имя = <deploy-name>-<pod-template-hash>) с новой template и replicas=0. Потом постепенно scale up новый RS на maxSurge, ждёт Ready, scale down старый RS. Каждая ревизия Deployment — это отдельный RS. Старые RS остаются с replicas=0 для возможного rollback (revisionHistoryLimit определяет сколько).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

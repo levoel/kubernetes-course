@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "07-storage/05-csi-and-snapshots",
+  "moduleId": "07-storage",
+  "_meta": {
+    "idPrefix": "k8s-m07-05",
+    "description": "Use IDs: k8s-m07-05-q1, k8s-m07-05-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m07-05-q1",
+      "type": "multiple-choice",
+      "question": "Что такое CSI sidecar (например, external-provisioner или external-attacher) и зачем он нужен отдельно от собственно driver-а?",
+      "options": [
+        { "id": "a", "text": "Это monitoring agent, который собирает метрики о storage" },
+        { "id": "b", "text": "Это K8s-side helper (общий для всех drivers), который watch K8s API объекты (PVC, VolumeAttachment) и вызывает соответствующий gRPC у driver-а; разделение позволяет vendor-у писать только бизнес-логику взаимодействия с backend, а K8s-specific watch/reconcile логика — общая, переиспользуемая" },
+        { "id": "c", "text": "Это legacy in-tree driver, который deprecated" },
+        { "id": "d", "text": "Это security audit log handler" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Архитектура CSI deliberately отделяет K8s-specific logic от vendor backend logic. K8s-side sidecars (external-provisioner, external-attacher, external-resizer, external-snapshotter) разработаны командой sig-storage — они watch соответствующие объекты в K8s API (PVC events для provisioner, VolumeAttachment для attacher, и т.д.) и вызывают стандартные CSI gRPC методы (CreateVolume, ControllerPublishVolume, ControllerExpandVolume) у самого driver-а. Driver, написанный vendor-ом (AWS, Google, Ceph), реализует только эти gRPC методы — общаясь с backend через свой API. Преимущества: (1) vendor не должен знать как работает K8s API, watch, reconcile loops; (2) sidecars апгрейдятся независимо от driver-а; (3) одна команда может разрабатывать sidecars для всех drivers, обеспечивая consistency. Все sidecars деплоятся обычно в одном Pod-е с driver-ом (containers в одном Pod), так что они общаются через UNIX socket в /csi/csi.sock. CSI spec — open standard, поэтому работает с любым backend, который реализует gRPC.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-05-q2",
+      "type": "multiple-choice",
+      "question": "Создан VolumeSnapshot snap-A для PVC pvc-A. Через час команда удалила namespace со всеми объектами (включая VolumeSnapshot). Что произошло с backend snapshot и какие параметры влияют на это?",
+      "options": [
+        { "id": "a", "text": "Backend snapshot всегда удаляется автоматически" },
+        { "id": "b", "text": "Backend snapshot всегда остаётся" },
+        { "id": "c", "text": "Это зависит от deletionPolicy в VolumeSnapshotClass: Delete → backend snapshot удалён через driver; Retain → backend snapshot остаётся (становится orphan), VolumeSnapshotContent остаётся в etcd для возможного manual recovery" },
+        { "id": "d", "text": "Все snapshots остаются в etcd, но недоступны для использования" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "VolumeSnapshotClass имеет поле deletionPolicy — аналог reclaimPolicy для PV. Два значения: Delete (default) — при удалении VolumeSnapshot driver вызывается DeleteSnapshot, backend snapshot (EBS snapshot, Ceph snapshot и т.д.) удаляется, VolumeSnapshotContent тоже удаляется. Retain — VolumeSnapshot удаляется из namespace, но VolumeSnapshotContent остаётся в etcd, backend snapshot не трогается. Это позволяет: (1) защита от случайного namespace delete (с Retain данные снапшота остаются, можно восстановить через reimport VolumeSnapshot к существующему VolumeSnapshotContent); (2) compliance — archived snapshots должны жить долго. Для critical production backups лучше Retain; для эфемерных автоматических snapshots — Delete (иначе backend storage будет накапливать unused snapshots → billing). Note: даже с Delete deletionPolicy, если snapshot создавался для критичных данных, лучше иметь external backup (Velero) — snapshot и backup не одно и то же.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-05-q3",
+      "type": "true-false",
+      "question": "VolumeSnapshot — это полноценный backup: если AWS регион упал и все EBS volumes и snapshots в нём недоступны, можно восстановить данные из снапшота в другом регионе.",
+      "correctAnswer": false,
+      "explanation": "Это критичное понимание для production. VolumeSnapshot в Kubernetes — это interface к функционалу snapshot самого storage backend. Для AWS EBS — это EBS snapshot, который живёт в том же регионе, что и исходный volume. Если регион полностью упал (network outage, AWS API down, account compromised, accidentally deleted) — снапшоты исчезают вместе с volumes. Snapshot защищает от: (1) случайного удаления данных приложением; (2) data corruption из-за бага; (3) необходимости создать testing environment из текущих данных. Snapshot НЕ защищает от: (a) catastrophic failure storage backend; (b) потери региона/account; (c) ransomware на cloud account. Для настоящего backup нужен off-site copy: Velero копирует данные snapshot в S3 другого региона; AWS поддерживает cross-region snapshot copy (CopySnapshot API); application-level dumps (pg_dump, mongodump) → off-site object storage. Стратегия: snapshots для быстрого recovery, backups для disaster recovery — это разные слои защиты.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-05-q4",
+      "type": "multiple-choice",
+      "question": "В чём отличие volume cloning от snapshot+restore, и когда полезно cloning?",
+      "options": [
+        { "id": "a", "text": "Никакого отличия — cloning это alias для snapshot+restore" },
+        { "id": "b", "text": "Cloning создаёт новый PVC через dataSource: PersistentVolumeClaim (источник — PVC, не VolumeSnapshot), driver делает clone напрямую (или snapshot+restore под капотом); удобнее, когда не нужен сам snapshot как отдельный объект для retention, а нужна просто копия живого PVC; ограничение — оба PVC должны быть в одном namespace и SC" },
+        { "id": "c", "text": "Cloning не требует поддержки driver-а" },
+        { "id": "d", "text": "Cloning работает только для read-only PVC" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Volume cloning (с v1.16) — это создание нового PVC, инициализированного данными из существующего PVC. Spec: spec.dataSource: {kind: PersistentVolumeClaim, name: source-pvc}. Driver делает clone напрямую (если поддерживает CSI capability CLONE_VOLUME) или внутренне делает snapshot+restore — для пользователя прозрачно. Отличие от snapshot+restore: при cloning нет промежуточного VolumeSnapshot объекта, который надо managed (retention policy, cleanup). Просто 'хочу копию вот этого PVC' и получаю новый PVC. Use case: создать копию production DB для теста миграций или дебага production data в staging без остановки production. Ограничения: (1) source и clone в одном namespace; (2) одинаковый StorageClass; (3) clone size >= source size (нельзя shrink); (4) driver должен поддерживать CLONE_VOLUME capability. Если cloning не поддерживается, используется snapshot+restore через VolumeSnapshot — больше шагов, но работает шире.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-05-q5",
+      "type": "multiple-choice",
+      "question": "Команда хочет увеличить PVC с 100Gi до 500Gi через kubectl patch. Что должно быть true и каков порядок действий внутри K8s?",
+      "options": [
+        { "id": "a", "text": "Нужно удалить PVC и создать заново с новым размером — expansion не существует" },
+        { "id": "b", "text": "SC должен иметь allowVolumeExpansion: true; kubectl patch pvc меняет spec.resources.requests.storage; external-resizer вызывает ControllerExpandVolume у driver (backend resize, AWS ModifyVolume); затем на node NodeExpandVolume запускает filesystem resize (resize2fs для ext4 / xfs_growfs для xfs); online expansion работает без рестарта Pod-а" },
+        { "id": "c", "text": "Patch PVC автоматически расширяет storage без вызова driver-а" },
+        { "id": "d", "text": "Нужно сначала остановить Pod, иначе expansion fail" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Volume expansion в K8s — стандартизованный flow. Требования: SC должен иметь allowVolumeExpansion: true (без этого K8s API отклонит patch); CSI driver должен поддерживать CONTROLLER_EXPAND_VOLUME capability; filesystem должна поддерживать resize (ext4, xfs — да; ntfs — нет). Действия: (1) kubectl patch pvc app-data -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"500Gi\"}}}}'; (2) external-resizer (sidecar в CSI controller pod) ловит event, вызывает ControllerExpandVolume gRPC у driver; (3) driver делает resize на backend — для EBS это AWS ModifyVolume API; (4) когда backend resize complete, external-resizer обновляет PVC.status.conditions: FileSystemResizePending; (5) на node, где volume mounted, kubelet вызывает NodeExpandVolume у node plugin; (6) node plugin запускает resize2fs (для ext4) или xfs_growfs (для xfs) — filesystem extends online; (7) PVC.status.capacity обновляется до 500Gi. Pod не нужно перезапускать для современных CSI drivers + ext4/xfs. Ограничения: только увеличение (не shrink); EBS имеет cooling period 6 часов между modify операциями.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

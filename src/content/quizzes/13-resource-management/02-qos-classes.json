@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "13-resource-management/02-qos-classes",
+  "moduleId": "13-resource-management",
+  "_meta": {
+    "idPrefix": "k8s-m13-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m13-02-q1",
+      "type": "multiple-choice",
+      "question": "Pod с одним container: requests cpu=500m memory=512Mi, limits cpu=500m memory=512Mi. Какой QoS class?",
+      "options": [
+        {
+          "id": "a",
+          "text": "BestEffort"
+        },
+        {
+          "id": "b",
+          "text": "Burstable"
+        },
+        {
+          "id": "c",
+          "text": "Guaranteed"
+        },
+        {
+          "id": "d",
+          "text": "Best-Burstable"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Guaranteed = для каждого container в Pod: requests == limits для обоих CPU и memory. Здесь оба равны, оба ресурса заданы — это Guaranteed. Этот класс имеет минимальный oom_score_adj (-997), последним evict-ится под memory pressure, и при cpuManagerPolicy=static с integer CPU получает pinned cpuset.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-02-q2",
+      "type": "multiple-choice",
+      "question": "Pod с двумя containers: первый имеет requests==limits для cpu и memory, второй — только requests без limits. Какой QoS?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Guaranteed (по первому container)."
+        },
+        {
+          "id": "b",
+          "text": "Burstable (любой container, нарушающий условие Guaranteed, опускает Pod до Burstable)."
+        },
+        {
+          "id": "c",
+          "text": "BestEffort."
+        },
+        {
+          "id": "d",
+          "text": "Гибридный — сегмент Pod разный."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "QoS определяется по самому слабому container. Чтобы Pod был Guaranteed, ВСЕ containers должны иметь requests==limits для обоих ресурсов. Второй container не выполняет условие — Pod опускается до Burstable. Подмешать BestEffort/слабый Burstable container в Guaranteed Pod нельзя случайно.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-02-q3",
+      "type": "multiple-choice",
+      "question": "Memory pressure на node. Какой Pod kubelet evict-нет первым: BestEffort, Burstable c usage > request, или Guaranteed?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Guaranteed первым, потом Burstable, потом BestEffort."
+        },
+        {
+          "id": "b",
+          "text": "BestEffort первым; далее Burstable превысившие request; в последнюю очередь Guaranteed."
+        },
+        {
+          "id": "c",
+          "text": "Случайно, kubelet не учитывает QoS."
+        },
+        {
+          "id": "d",
+          "text": "По времени создания — старые первыми."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Eviction order kubelet: BestEffort (вообще не заявили потребности) → Burstable превысившие memory request (нарушили 'контракт') → Burstable в пределах request → Guaranteed (последними). Внутри одного класса выбор по usage — наибольший usage первым. Логика: защищать тех, кто честно заявил и держится в рамках.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-02-q4",
+      "type": "true-false",
+      "question": "QoS class можно вручную выставить через spec.qosClass в манифесте Pod.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Нет, QoS — read-only поле в status.qosClass. Kubernetes автоматически вычисляет на основе requests/limits для всех containers в Pod. Чтобы получить нужный класс — задавайте соответствующие requests/limits. Это сделано специально: QoS — не декларация, а следствие реальной конфигурации resources.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-02-q5",
+      "type": "multiple-choice",
+      "question": "Какой oom_score_adj получает Guaranteed Pod, и почему это важно?",
+      "options": [
+        {
+          "id": "a",
+          "text": "1000 — kernel убьёт первым."
+        },
+        {
+          "id": "b",
+          "text": "0 — нейтральный."
+        },
+        {
+          "id": "c",
+          "text": "-997 — kernel будет избегать убивать процесс этого Pod при OOM в системе."
+        },
+        {
+          "id": "d",
+          "text": "Не выставляется — Guaranteed не подвержен OOM."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "kubelet проставляет oom_score_adj процессам Pod исходя из QoS: Guaranteed = -997 (защищён), BestEffort = 1000 (убивать первым), Burstable = формула на основе memory request relative to node memory. Это влияет на выбор victim kernel OOM killer когда ситуация на уровне system, а не cgroup. Pod с Guaranteed имеет приоритет на выживание.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

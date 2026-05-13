@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "15-observability-debugging/03-kubectl-exec-port-forward",
+  "moduleId": "15-observability-debugging",
+  "_meta": {
+    "idPrefix": "k8s-m15-03",
+    "description": "Use IDs: k8s-m15-03-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m15-03-q1",
+      "type": "multiple-choice",
+      "question": "kubectl exec -it my-pod -- sh — какой протокол использует поток между kubectl и apiserver для bidirectional streaming?",
+      "options": [
+        { "id": "a", "text": "Только HTTP/1.1 chunked" },
+        { "id": "b", "text": "Исторически SPDY/3.1 (Google-овый предшественник HTTP/2), с v1.30+ стабилизирован WebSocket fallback (KEP-4006). Современные kubectl сначала пробуют WebSocket, fallback на SPDY если apiserver не поддерживает" },
+        { "id": "c", "text": "TCP raw без HTTP" },
+        { "id": "d", "text": "gRPC streaming" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Раньше — SPDY/3.1 поверх HTTP/1.1 Upgrade. SPDY поддерживает multiplex (несколько streams на одном TCP-соединении): отдельный stream для stdin, stdout, stderr, resize (terminal SIGWINCH). Это нестандартный Google-овый протокол, многие корпоративные SSL inspection прокси его ломали. С v1.30 стабилизирован WebSocket: KEP-4006 'translate-stream-protocol'. С v1.31 feature gate WebSocketStreaming включён по умолчанию. Современный kubectl пробует Upgrade на WebSocket, если apiserver не поддерживает — fallback на SPDY. gRPC streaming — это для CRI между kubelet и runtime, не для exec через apiserver.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-03-q2",
+      "type": "multiple-choice",
+      "question": "kubectl port-forward svc/web 8080:80. Service имеет 5 endpoint Pods. Куда форвардится трафик и что произойдёт при падении одного Pod?",
+      "options": [
+        { "id": "a", "text": "Балансируется через kube-proxy между всеми 5 Pods, как обычный Service" },
+        { "id": "b", "text": "kubectl выбирает ОДИН Pod из endpoints (обычно первый), форвардит напрямую на него — kube-proxy не используется. Если этот Pod упадёт, pf оборвётся, нужно перезапустить команду — она выберет другой Pod" },
+        { "id": "c", "text": "Каждое соединение балансируется round-robin между endpoints" },
+        { "id": "d", "text": "Форвардится на Service ClusterIP, kube-proxy обрабатывает дальше" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "port-forward — это debug-tool, не replacement для Service. kubectl делает POST /pods/<name>/portforward, выбирая один Pod из endpoints Service (первый по обычной сортировке). Это direct streaming через apiserver → kubelet → Pod network namespace. kube-proxy, ClusterIP, балансировка — ничего из этого не используется. При падении Pod connection обрывается, новый Pod не выбирается автоматически — pf нужно перезапускать. Для balanced production access — Ingress, LoadBalancer, или kubectl proxy (для apiserver-level URL access).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-03-q3",
+      "type": "true-false",
+      "question": "kubectl cp my-pod:/var/log/app.log ./local.log работает даже если в контейнере нет бинаря tar.",
+      "correctAnswer": false,
+      "explanation": "kubectl cp под капотом — это kubectl exec my-pod -- tar cf - <remote-files> с чтением stdout и распаковкой через локальный tar. Если в контейнере нет /bin/tar — kubectl cp падает с 'cannot exec into container without tar binary'. Это типичная проблема distroless / scratch images. Решения: (1) Через cat для одного файла: kubectl exec my-pod -- cat /var/log/app.log > local.log (работает без tar, если есть cat). (2) Ephemeral container с busybox и shared volume: kubectl debug + читать /proc/<pid>/root/... через busybox. (3) Если файл на PV — смонтировать тот же PVC в helper Pod.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m15-03-q4",
+      "type": "multiple-choice",
+      "question": "RBAC: у service account-а есть верб 'get' на ресурсе 'pods' в namespace default. Может ли он выполнить kubectl exec на Pod-ы этого namespace?",
+      "options": [
+        { "id": "a", "text": "Да, get даёт read-access на всё включая exec" },
+        { "id": "b", "text": "Нет. exec — это отдельный subresource pods/exec. Нужно явное разрешение: verb=create на resource=pods/exec. Чисто get pods НЕ даёт права на exec. Это нужно для security: можно дать read-only роль которая видит Pods но не залезает внутрь" },
+        { "id": "c", "text": "Только если ServiceAccount имеет cluster-admin" },
+        { "id": "d", "text": "Да, но только в namespace default" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "RBAC в Kubernetes гранулярный по subresources. pods, pods/log, pods/exec, pods/portforward, pods/attach, pods/ephemeralcontainers — это РАЗНЫЕ resources с независимыми правами. verb=get на pods даёт право видеть Pod spec и status (kubectl get pod, kubectl describe), но НЕ право exec/port-forward/log. Для exec нужно: rules: [{verbs: ['create'], resources: ['pods/exec']}]. Это позволяет дать аудиторам read-only без возможности залезать внутрь контейнеров и читать секреты с диска.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m15-03-q5",
+      "type": "multiple-choice",
+      "question": "kubectl exec -it my-pod -- export DEBUG=1 — что произойдёт с переменной окружения?",
+      "options": [
+        { "id": "a", "text": "Установится глобально для всех процессов Pod" },
+        { "id": "b", "text": "Установится только для процесса sh, запущенного kubectl exec. После завершения exec — пропадёт. Главный процесс контейнера (PID 1) её не увидит. exec запускает НОВЫЙ процесс в namespaces контейнера, не модифицирует существующий" },
+        { "id": "c", "text": "kubectl exec не позволяет export, выдаст ошибку" },
+        { "id": "d", "text": "Установится в spec.containers[].env и сохранится через рестарты" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl exec запускает НОВЫЙ процесс в namespaces целевого контейнера (mount, pid, net, ipc, uts разделяются с container, но process — новый). export DEBUG=1 модифицирует env этого нового sh-процесса. Главный процесс контейнера (PID 1) уже работает — его env установлен при container creation из Pod spec, никакой external механизм не может его модифицировать. Изменения исчезают, когда sh завершится. Для постоянного env — kubectl set env deployment/web DEBUG=1 (это пересоздаст Pods с новым env в spec).",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

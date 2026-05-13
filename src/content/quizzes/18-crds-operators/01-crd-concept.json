@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "18-crds-operators/01-crd-concept",
+  "moduleId": "18-crds-operators",
+  "_meta": {
+    "idPrefix": "k8s-m18-01",
+    "description": "Use IDs: k8s-m18-01-q1, k8s-m18-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m18-01-q1",
+      "type": "multiple-choice",
+      "question": "В кластер применён CRD postgresclusters.example.com с правильной schema. Затем kubectl create -f my-pg.yaml с kind: PostgresCluster, name: prod. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Будет создан StatefulSet с Postgres-Pods автоматически" },
+        { "id": "b", "text": "Объект PostgresCluster сохранится в etcd под ключом /registry/example.com/postgresclusters/<ns>/prod. Никаких Pods/StatefulSets/Services создано не будет — для этого нужен custom controller (operator), который watches CR и реконсилирует мир. CRD без контроллера = просто хранилище данных" },
+        { "id": "c", "text": "kubectl выдаст ошибку: нельзя создавать CR без зарегистрированного controller" },
+        { "id": "d", "text": "Pod создастся автоматически на основе CRD" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это ключевое понимание: CRD — это только регистрация нового API resource type. Сам CRD НИЧЕГО не делает с CR instances кроме как принимать их через apiserver и сохранять в etcd. Чтобы из CR появился реальный StatefulSet, нужен operator: Deployment с custom controller, watches PostgresCluster через informer, и создаёт нужные built-in ресурсы. CRD + controller = Operator. Без controller CR — это просто YAML в БД, никакой автоматики нет.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-01-q2",
+      "type": "multiple-choice",
+      "question": "Поле metadata.name в CRD имеет значение 'mycerts.example.com'. spec.names.plural = 'certificates', spec.group = 'cert-manager.io'. Что произойдёт при kubectl apply?",
+      "options": [
+        { "id": "a", "text": "CRD создастся успешно с двумя одинаково валидными именами" },
+        { "id": "b", "text": "apiserver отвергнет с ошибкой: metadata.name CRD ДОЛЖНО быть в формате <plural>.<group>, то есть 'certificates.cert-manager.io'. Несоответствие spec.names.plural+spec.group и metadata.name — invariant нарушен" },
+        { "id": "c", "text": "Создастся, но spec.group будет проигнорирован" },
+        { "id": "d", "text": "Создастся с warning, но будет работать" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это hard-coded invariant kube-apiserver: для CRD metadata.name обязательно должно быть '<plural>.<group>'. apiextensions-controller валидирует это при create и возвращает 400 Invalid с сообщением 'CustomResourceDefinition.metadata.name: Invalid value ... must be spec.names.plural+\".\"+spec.group'. Это сделано для предотвращения name conflicts: имя само по себе уникально и читаемо, отражает API path. В примере правильное имя: 'certificates.cert-manager.io', а не 'mycerts.example.com'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-01-q3",
+      "type": "true-false",
+      "question": "В apiextensions.k8s.io/v1 CRD можно создать без schema.openAPIV3Schema — apiserver примет любой YAML под spec.",
+      "correctAnswer": false,
+      "explanation": "Начиная с Kubernetes v1.16 и API apiextensions.k8s.io/v1, structural schema (включающий openAPIV3Schema) ОБЯЗАТЕЛЕН. Без него CRD не создаётся — apiserver отвергает с ошибкой validation. В старой v1beta1 (depreceated) можно было — apiserver автоматически добавлял x-kubernetes-preserve-unknown-fields=true. Также без schema выключались structural features: subresources status/scale, server-side apply, defaulting, pruning. Поэтому schema сейчас — не опция, а обязательная часть.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-01-q4",
+      "type": "multiple-choice",
+      "question": "В CRD subresources.status: {} включён. Controller хочет обновить cr.status.conditions. Через какой endpoint и с каким verb это делается?",
+      "options": [
+        { "id": "a", "text": "PUT /apis/<g>/<v>/.../<name> с полным телом — изменения в .status подхватятся" },
+        { "id": "b", "text": "PATCH (или PUT) на /apis/<g>/<v>/.../<name>/status — это отдельный subresource endpoint. RBAC: verbs=update/patch на resources=<plural>/status. Если controller пытается обновить .status через обычный PUT — apiserver просто игнорирует поле .status (silently drops)" },
+        { "id": "c", "text": "kubectl edit cr/<name> — работает только через CLI" },
+        { "id": "d", "text": "Не доступно из controller, только через annotations" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Когда subresources.status: {} включён в CRD, apiserver разделяет endpoints: основной /<name> (обновляет всё, КРОМЕ .status), и /<name>/status (обновляет ТОЛЬКО .status, остальное игнорирует). Это даёт clean separation: пользователь редактирует .spec через обычный endpoint, controller обновляет .status через /status. Они не пересекаются и не затирают друг друга. RBAC для status — отдельный resource: rules с resources: [mycrs/status], verbs: [get, update, patch]. Без status subresource любой PUT мог бы перезаписать .status — гонки и потеря данных.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-01-q5",
+      "type": "multiple-choice",
+      "question": "CRD имеет versions: [v1alpha1, v1beta1, v1]. У всех served: true, storage только у v1. Клиент делает kubectl get certificate в API version v1alpha1. Что происходит?",
+      "options": [
+        { "id": "a", "text": "Ошибка: v1alpha1 deprecated, нельзя использовать" },
+        { "id": "b", "text": "apiserver читает объект из etcd (он хранится в v1 — canonical storage), затем применяет conversion (identity для simple cases или conversion webhook для сложных) для возврата в v1alpha1 формате. Клиент получает объект в запрошенной версии прозрачно" },
+        { "id": "c", "text": "apiserver возвращает объект как есть, без conversion" },
+        { "id": "d", "text": "Только storage version доступна — клиент получит 404" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Versioning в CRD: ровно одна version имеет storage=true — это canonical format в etcd. Остальные served versions доступны через API, но при чтении/записи apiserver конвертирует объект между версиями. Для simple cases (same struct) — identity conversion (просто метка version меняется). Для breaking changes — нужен conversion webhook, зарегистрированный в CRD spec.conversion.strategy=Webhook. Это даёт совместимость: старые клиенты, написанные для v1alpha1, продолжают работать, пока этот version имеет served=true. served: false означает 'version exists в storage но не отдаётся HTTP'.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

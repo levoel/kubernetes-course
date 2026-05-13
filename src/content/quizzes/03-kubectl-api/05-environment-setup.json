@@ -1,0 +1,121 @@
+{
+  "lessonSlug": "03-kubectl-api/05-environment-setup",
+  "moduleId": "03-kubectl-api",
+  "_meta": {
+    "idPrefix": "k8s-m03-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m03-05-q1",
+      "type": "multiple-choice",
+      "question": "Для labs курса (Linux + macOS пользователи, нужны multi-node сценарии для NetworkPolicy и nodeAffinity, быстрый старт) — какой инструмент выбрать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "minikube — самый популярный, документация лучшая"
+        },
+        {
+          "id": "b",
+          "text": "kind (Kubernetes IN Docker) — стартует за ~30 секунд, кросс-платформенный (Linux/macOS/Windows + Docker), нативная поддержка multi-node через YAML config, идеален для CI и hands-on labs. Альтернативы: k3s быстрее, но только Linux; OrbStack k8s — только macOS и single-node"
+        },
+        {
+          "id": "c",
+          "text": "Docker Desktop K8s — встроен, ничего не надо ставить"
+        },
+        {
+          "id": "d",
+          "text": "EKS Anywhere для prod-like experience"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kind — оптимальный выбор для дев и labs. Каждая node — отдельный Docker container с kubelet, containerd и systemd внутри. Один контейнер = control-plane, остальные = workers. Это позволяет нативно тестировать multi-node сценарии: NetworkPolicy между Pod-ами на разных узлах, taints/tolerations, nodeAffinity, DaemonSets, StatefulSets с pod anti-affinity. Преимущества: (1) Старт за ~30 секунд против 2 минут у minikube (VM-based). (2) Кросс-платформа: где есть Docker — там и kind. (3) Multi-node через простой YAML: nodes: [{role: control-plane}, {role: worker}, {role: worker}]. (4) Изоляция от хоста: удалили cluster — никаких следов. (5) В CI: github actions поднимает kind за 30 секунд, гоняет тесты, тушит. Минусы: ограничения, связанные с Docker (LoadBalancer services не работают без extra setup типа cloud-provider-kind; нет реального persistent storage между удалениями). minikube тяжелее, но имеет хороший addon-set (ingress, dashboard, metrics-server одной командой). Docker Desktop K8s медленный и single-node. EKS Anywhere — overkill для dev.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-05-q2",
+      "type": "multiple-choice",
+      "question": "Какой набор aliases/env в .bashrc настоящий CKAD-must-have?",
+      "options": [
+        {
+          "id": "a",
+          "text": "alias k=kubectl, source <(kubectl completion bash), complete -F __start_kubectl k, export do='--dry-run=client -o yaml', export now='--grace-period=0 --force'. Покрывает: короткое имя + autocomplete для k + быстрая YAML-генерация + быстрое force-удаление"
+        },
+        {
+          "id": "b",
+          "text": "Достаточно alias k=kubectl"
+        },
+        {
+          "id": "c",
+          "text": "alias k='kubectl --context=prod' — фиксируем cluster"
+        },
+        {
+          "id": "d",
+          "text": "Поверх kubectl поставить kubectl-plus и забыть про базу"
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Стандартный CKAD-toolkit, рекомендованный CNCF и тренинг-программами. (1) alias k=kubectl — экономия 6 символов на команду, при 200+ командах за 2 часа это минуты. (2) source <(kubectl completion bash) — autocomplete для resource names, namespaces, pod names. Без него вы тратите время на запоминание точных имён. (3) complete -F __start_kubectl k — переносит autocomplete на alias k, чтобы k get d<TAB> тоже работал. (4) export do='--dry-run=client -o yaml' — генератор YAML заготовок: k run web --image=nginx $do > pod.yaml. (5) export now='--grace-period=0 --force' — immediate delete: k delete pod web $now. На CKAD-экзамене первые 30 секунд — вбить этот пакет (он не сохраняется между задачами). Без него вы будете в 1.5-2 раза медленнее. Вариант (c) опасен — фиксированный context на проде сильно увеличивает риск destructive команд против wrong cluster.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-05-q3",
+      "type": "true-false",
+      "question": "После создания cluster `kind create cluster --name ckad` команда `kubectl config current-context` должна вернуть `kind-ckad` — kind автоматически добавляет context в ~/.kube/config и переключает на него.",
+      "correctAnswer": "true",
+      "explanation": "kind при создании cluster выполняет несколько действий: (1) Запускает Docker контейнеры с kubelet+containerd для каждого node. (2) Поднимает kube-apiserver, etcd, controller-manager, scheduler в control-plane node. (3) Генерирует client cert для admin user. (4) Создаёт kubeconfig entry: cluster (с server URL и CA), user (с client-cert+key), context (связка cluster+user) — имя 'kind-<name>'. (5) Добавляет всё в ~/.kube/config (мерж с существующим). (6) Устанавливает current-context = kind-<name>. Поэтому сразу после kind create cluster --name ckad команды kubectl get nodes уже работают. Если у вас несколько kind-кластеров, переключаться можно через kubectl config use-context kind-ckad / kind-other. Удаление: kind delete cluster --name ckad удаляет контейнеры И вычищает context из kubeconfig. Это идемпотентный механизм — можно создавать/удалять кластеры без ручного редактирования kubeconfig.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-05-q4",
+      "type": "multiple-choice",
+      "question": "YAML отступы — критичны (Tab vs 2 пробела). Какая настройка vim делает работу с YAML безопасной?",
+      "options": [
+        {
+          "id": "a",
+          "text": "set autoindent — vim сам разберётся"
+        },
+        {
+          "id": "b",
+          "text": "В .vimrc: set tabstop=2, set expandtab, set shiftwidth=2, set softtabstop=2. expandtab превращает Tab в пробелы при печатании; tabstop/shiftwidth=2 — стандартная ширина YAML; softtabstop=2 — Backspace удаляет 2 пробела как Tab. Дополнительно: autocmd FileType yaml для применения только к YAML"
+        },
+        {
+          "id": "c",
+          "text": "vim сам поддерживает YAML — настройки не нужны"
+        },
+        {
+          "id": "d",
+          "text": "Использовать только nano, у него меньше проблем"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "YAML парсер не различает 'Tab' и 'два пробела' — они дают разные leading whitespace, и спецификация YAML запрещает Tab в indentation. Если в файле смешаны Tab и пробелы (что часто бывает при копировании), парсинг падает с 'found character that cannot start any token'. Vim по умолчанию: Tab → \\t character (8 ширины обычно). Это для C-style языков нормально, для YAML — смерть. Минимальный фикс: expandtab (Tab вставляет пробелы вместо \\t), tabstop=2 (ширина Tab при отображении), shiftwidth=2 (ширина auto-indent), softtabstop=2 (Backspace удаляет 2 пробела за раз). После этого Tab всегда даёт 2 пробела, и YAML парсится. Для nano аналогично: set tabsize 2, set tabstospaces, set autoindent. На CKAD выбор редактора ваш (vim/nano) — но настройки должны быть готовы. В реальной работе используйте VS Code/IntelliJ с YAML-extensions — они проверяют схему K8s в реальном времени и предотвращают syntax errors до apply.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-05-q5",
+      "type": "multiple-choice",
+      "question": "Команда для проверки 'кластер живой, control plane здоров, узлы готовы'?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl ping"
+        },
+        {
+          "id": "b",
+          "text": "kubectl cluster-info (apiserver и CoreDNS URLs), kubectl get nodes (все Ready), kubectl get pods -A (системные Pod-ы в kube-system в Running, нет CrashLoopBackOff). Эти три команды покрывают: доступность apiserver, готовность узлов, здоровье control plane компонентов"
+        },
+        {
+          "id": "c",
+          "text": "kubectl status"
+        },
+        {
+          "id": "d",
+          "text": "Достаточно kubectl version"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Три команды, которые отвечают на главные вопросы про здоровье cluster. (1) kubectl cluster-info — apiserver URL и CoreDNS URL. Если возвращает 'Kubernetes control plane is running at...' — apiserver доступен, ваш kubeconfig работает. Если timeout/refused — проблема сети или apiserver упал. (2) kubectl get nodes — список узлов и их статус. STATUS=Ready значит kubelet on this node отчитывается apiserver-у регулярно; SchedulingDisabled — узел cordoned; NotReady — kubelet проблемы (down, network, slow heartbeat). (3) kubectl get pods -A (или -n kube-system) — системные Pod-ы: kube-apiserver, kube-controller-manager, kube-scheduler, etcd, kube-proxy (DaemonSet, по 1 на узел), coredns, CNI agent (calico-node, cilium и т.д. — DaemonSet). Все должны быть Running, READY=1/1. CrashLoopBackOff означает что-то критическое — описать через kubectl describe pod -n kube-system <name>. kubectl version также важна: проверяет skew между client и server. Команды kubectl ping и kubectl status не существуют — стандартный диагностический набор именно три названные.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

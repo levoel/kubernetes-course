@@ -1,0 +1,65 @@
+{
+  "lessonSlug": "02-architecture/01-cluster-overview",
+  "moduleId": "02-architecture",
+  "_meta": { "idPrefix": "k8s-m02-01" },
+  "questions": [
+    {
+      "id": "k8s-m02-01-q1",
+      "type": "multiple-choice",
+      "question": "Какое утверждение про kube-apiserver и etcd корректно?",
+      "options": [
+        {"id": "a", "text": "Каждый компонент control plane (scheduler, controller-manager) имеет direct connection к etcd"},
+        {"id": "b", "text": "kube-apiserver — единственный компонент кластера, имеющий read/write доступ к etcd"},
+        {"id": "c", "text": "kubelet на каждой ноде имеет своё подключение к etcd для status updates"},
+        {"id": "d", "text": "etcd работает только на одном control plane узле и реплицируется в read-only режиме"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "kube-apiserver — единственный компонент с direct доступом к etcd. Все остальные (scheduler, controller-manager, kubelet, kube-proxy, kubectl) ходят к etcd ИСКЛЮЧИТЕЛЬНО через apiserver. Это даёт единую точку для authentication, authorization, admission control, audit logging и encryption at rest. etcd работает кластером (3 или 5 узлов в HA) с Raft consensus — каждый узел держит полную копию state, не read-only.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m02-01-q2",
+      "type": "true-false",
+      "question": "В minikube или kind кластере control plane и worker могут работать на одной машине, в то время как production HA кластер использует минимум 3 отдельных control plane узла.",
+      "correctAnswer": true,
+      "explanation": "Верно. Single-node инструменты (kind, minikube, k3s) запускают все компоненты на одной машине — это удобно для разработки и CI, но падение машины означает потерю кластера. Production HA требует минимум 3 control plane узла (нечётное число — для quorum в Raft), и обычно отдельные worker pool-ы с taint NoSchedule на control plane, чтобы туда не попадали user workload-ы.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m02-01-q3",
+      "type": "multiple-choice",
+      "question": "Почему HA control plane обычно строится с 3 или 5 узлами, а не с 4 или 6?",
+      "options": [
+        {"id": "a", "text": "Из-за лицензионных ограничений Kubernetes на чётное количество узлов"},
+        {"id": "b", "text": "Кластер с чётным количеством узлов работает только с external etcd, что усложняет архитектуру"},
+        {"id": "c", "text": "Чётное число не даёт прироста failure tolerance относительно ближайшего меньшего нечётного, но увеличивает latency Raft"},
+        {"id": "d", "text": "kube-scheduler требует нечётного количества узлов для leader election"}
+      ],
+      "correctAnswer": "c",
+      "explanation": "Raft write quorum = N/2 + 1. У 3 узлов quorum=2, переживаем 1 падение. У 4 узлов quorum=3, тоже переживаем 1 падение — добавление одного узла не увеличивает tolerance, но добавляет одного участника, которому нужно реплицировать каждую запись (растёт latency и нагрузка на сеть). Поэтому чётное число — анти-паттерн. Стандарт production: 3 узла (минимальный HA) или 5 (можно делать maintenance одной ноды без потери HA).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-01-q4",
+      "type": "multiple-choice",
+      "question": "В чём ключевое различие между stacked etcd и external etcd топологиями HA control plane?",
+      "options": [
+        {"id": "a", "text": "Stacked etcd использует Raft, external etcd — Paxos"},
+        {"id": "b", "text": "В stacked топологии etcd работает на тех же узлах, что control plane процессы; в external — на отдельных машинах"},
+        {"id": "c", "text": "External etcd доступен только в managed K8s (EKS, GKE), self-managed кластеры всегда stacked"},
+        {"id": "d", "text": "Stacked etcd поддерживает только 3 узла, external — любое количество"}
+      ],
+      "correctAnswer": "b",
+      "explanation": "Stacked etcd — etcd-члены живут на тех же узлах, что и kube-apiserver/scheduler/controller-manager. Так делает kubeadm по умолчанию — проще в установке. Минус: потеря узла = потеря и apiserver instance, и etcd member. External etcd — отдельный кластер машин только под etcd. Сложнее в установке, но даёт независимое масштабирование и failure domain isolation. Используется в больших кластерах и в managed K8s. Оба варианта используют Raft (а не Paxos) и поддерживают любое нечётное количество узлов.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m02-01-q5",
+      "type": "true-false",
+      "question": "kube-proxy и kubelet работают только на worker-узлах, на control plane узлах их нет.",
+      "correctAnswer": false,
+      "explanation": "Неверно. На control plane узлах тоже работают kubelet и kube-proxy. kubelet нужен в первую очередь чтобы запустить сам control plane как static pods (etcd, kube-apiserver, и т.д. — это Pod-ы, kubelet их и запускает). kube-proxy нужен для маршрутизации трафика к Services, в том числе к Service `kubernetes.default.svc` — он работает и в kube-system на control plane. То, что обычно отличает control plane — это taint `node-role.kubernetes.io/control-plane:NoSchedule`, который блокирует user workload-ы, но kubelet и kube-proxy сами по себе есть везде.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

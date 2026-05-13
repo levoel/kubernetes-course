@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "10-network-policies/05-troubleshooting-policies",
+  "moduleId": "10-network-policies",
+  "_meta": {
+    "idPrefix": "k8s-m10-05"
+  },
+  "questions": [
+    {
+      "id": "k8s-m10-05-q1",
+      "type": "multiple-choice",
+      "question": "kubectl exec -it app-pod -- nc -zv 10.0.5.10 5432 — успех. Но реальное приложение в Pod выдаёт connection failed. Что проверить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod restartPolicy — он, вероятно, перезапускается во время connect."
+        },
+        {
+          "id": "b",
+          "text": "DNS. nc -zv с числовым IP не нуждается в DNS. Приложение использует Service name, делает getaddrinfo, DNS-запрос блокируется policy. Тест: kubectl exec -- nslookup postgres.svc."
+        },
+        {
+          "id": "c",
+          "text": "iptables в Pod — нужно поднять привилегии."
+        },
+        {
+          "id": "d",
+          "text": "Memory limits — Pod OOM на момент connect."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Классический симптом: TCP connect к IP работает, потому что DNS не нужен. Application делает gethostbyname/getaddrinfo, попадает в DNS, kube-dns заблокирован policy — name resolution failure. Решение: allow-dns-egress policy на UDP/53 в kube-dns.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-05-q2",
+      "type": "multiple-choice",
+      "question": "Применили deny-all-ingress на Pod. Но kubectl exec -it pod -- sh работает. Это правильное поведение?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Нет, policy не работает корректно."
+        },
+        {
+          "id": "b",
+          "text": "Да. kubectl exec идёт через API server → kubelet → CRI socket, это control-plane операция, не Pod-network трафик. NetworkPolicy фильтрует dataplane (Pod-Pod), не control-plane."
+        },
+        {
+          "id": "c",
+          "text": "Да, но только потому что вы cluster-admin."
+        },
+        {
+          "id": "d",
+          "text": "Это by design только в Calico, в Cilium было бы запрещено."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl exec — это HTTPS до API server, потом kubelet, потом CRI. Канал не идёт через Pod-сеть, поэтому NetworkPolicy его не видит. Чтобы запретить exec — это RBAC, subresource pods/exec в Role/RoleBinding. Не NetworkPolicy.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-05-q3",
+      "type": "true-false",
+      "question": "kubectl describe networkpolicy показывает PodSelector, который ничего не matchит к существующим Pods. В этом случае Pods становятся isolated и весь трафик блокируется.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Наоборот. PodSelector не matches — policy ни к кому не применяется, Pods остаются non-isolated, default-allow всё. Часто бывает при опечатке в label или забытом lab'ле. Симптом: 'я применил deny-all, но Pods продолжают общаться' — почти всегда selector mismatch.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-05-q4",
+      "type": "multiple-choice",
+      "question": "Полный чеклист troubleshooting NetworkPolicy в правильном порядке?",
+      "options": [
+        {
+          "id": "a",
+          "text": "1. CNI поддерживает policy? 2. PodSelector matches Pod? 3. policyTypes явно указан? 4. peers AND vs OR? 5. DNS allowed? 6. Bidirectional (обе стороны разрешают)?"
+        },
+        {
+          "id": "b",
+          "text": "1. Перезапустить kube-proxy. 2. Удалить и пересоздать policy. 3. Reboot node."
+        },
+        {
+          "id": "c",
+          "text": "1. apt-get update calico. 2. iptables -F. 3. systemctl restart kubelet."
+        },
+        {
+          "id": "d",
+          "text": "1. Открыть тикет в support. 2. Сделать backup etcd. 3. Откатить кластер."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Канонический порядок: сначала база (CNI вообще поддерживает?), потом target (selector matches?), потом семантика policy (policyTypes), потом структура peers (AND vs OR), потом известные ловушки (DNS), потом двусторонняя проверка. Это работает в 95% случаев на CKAD.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-05-q5",
+      "type": "multiple-choice",
+      "question": "CKAD-задача: разрешить Pod consumer (ns app, labels app=consumer) доступ только к Pod api (ns backend, labels app=api) :8080 + DNS. Минимальный YAML egress блока?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Один rule с двумя peers (OR): - to: - {namespaceSelector backend, podSelector api}, - {namespaceSelector kube-system, podSelector k8s-app kube-dns}."
+        },
+        {
+          "id": "b",
+          "text": "Два rule в egress: первый — to namespaceSelector backend + podSelector api (AND) на 8080/TCP; второй — to namespaceSelector kube-system + podSelector k8s-app=kube-dns (AND) на 53/UDP."
+        },
+        {
+          "id": "c",
+          "text": "Один rule без to с портами 8080 и 53."
+        },
+        {
+          "id": "d",
+          "text": "Три отдельных NetworkPolicy."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В одной egress секции два отдельных rules (через дефис). Каждый rule имеет свой to (AND внутри peer для namespace+podSelector) и свои ports. Между rules — OR, то есть разрешено либо api:8080 либо kube-dns:53. Остальное запрещено по deny semantics.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

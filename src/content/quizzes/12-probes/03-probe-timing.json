@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "12-probes/03-probe-timing",
+  "moduleId": "12-probes",
+  "_meta": {
+    "idPrefix": "k8s-m12-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m12-03-q1",
+      "type": "multiple-choice",
+      "question": "Default значения livenessProbe: periodSeconds: 10, failureThreshold: 3, initialDelaySeconds: 0. Сколько примерно секунд от старта контейнера до restart, если probe всегда fail?",
+      "options": [
+        {
+          "id": "a",
+          "text": "10 секунд."
+        },
+        {
+          "id": "b",
+          "text": "Примерно 30 секунд: 0 + 3 × 10."
+        },
+        {
+          "id": "c",
+          "text": "1 секунда."
+        },
+        {
+          "id": "d",
+          "text": "60 секунд."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Effective unhealthy time ≈ initialDelaySeconds + (failureThreshold × periodSeconds) = 0 + 30 = 30 секунд. После трёх подряд fail kubelet начинает kill. Точное значение может варьироваться 20-30 сек в зависимости от timing первой пробы.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-03-q2",
+      "type": "true-false",
+      "question": "Для livenessProbe можно установить successThreshold: 2 для надёжности.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Для liveness и startup probes successThreshold обязан быть 1 — API server отвергнет другое значение. Только readinessProbe может иметь successThreshold > 1 (anti-flapping).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-03-q3",
+      "type": "multiple-choice",
+      "question": "Java app под нагрузкой делает GC pauses до 1.5 секунды. Default timeoutSeconds: 1. Какие симптомы?",
+      "options": [
+        {
+          "id": "a",
+          "text": "GC не влияет на probes."
+        },
+        {
+          "id": "b",
+          "text": "Probes начинают timeout-иться во время GC pause — failure counter растёт, после failureThreshold подряд kubelet kill контейнер. App рестартуется при том что работает."
+        },
+        {
+          "id": "c",
+          "text": "kubelet автоматически увеличивает timeout."
+        },
+        {
+          "id": "d",
+          "text": "Java app перестаёт делать GC из-за probes."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "1-секундный timeout не оставляет запаса на GC. Решение: timeoutSeconds: 3-5 (даём app дышать). Дополнительно: tuning JVM (G1GC / ZGC для коротких pauses) и probe endpoint без аллокаций.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-03-q4",
+      "type": "multiple-choice",
+      "question": "Slow-starting app иногда нуждается до 3 минут на старт. Какая правильная стратегия?",
+      "options": [
+        {
+          "id": "a",
+          "text": "livenessProbe с initialDelaySeconds: 180."
+        },
+        {
+          "id": "b",
+          "text": "startupProbe с failureThreshold: 18 (× 10s = 3 минуты), и нормальная livenessProbe без initialDelaySeconds."
+        },
+        {
+          "id": "c",
+          "text": "Никаких probes."
+        },
+        {
+          "id": "d",
+          "text": "readinessProbe с initialDelaySeconds: 180."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "startupProbe защищает startup-фазу с большим запасом. После первого success активируется livenessProbe с агрессивными settings, готовая ловить настоящие зависания. initialDelaySeconds: 180 на liveness — устаревший паттерн, скрывает первые 3 минуты от мониторинга.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-03-q5",
+      "type": "multiple-choice",
+      "question": "Зачем нужен successThreshold > 1 в readinessProbe?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Это требование API для всех readiness probes."
+        },
+        {
+          "id": "b",
+          "text": "Anti-flapping: один success возвращает Pod в Endpoints, следующий fail снова вырезает — Service постоянно дёргает Endpoints controller. successThreshold: 2 требует двух подряд success — более стабильное поведение."
+        },
+        {
+          "id": "c",
+          "text": "Чтобы probe выполнялся быстрее."
+        },
+        {
+          "id": "d",
+          "text": "Это влияет на restart count."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Без anti-flapping в нестабильной зоне (probe иногда PASS, иногда FAIL) Pod может постоянно мигрировать туда-сюда в Endpoints. successThreshold: 2 требует двойного подтверждения — Pod вернётся в Endpoints только если действительно стабилен.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

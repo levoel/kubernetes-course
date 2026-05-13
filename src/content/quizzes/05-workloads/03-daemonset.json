@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "05-workloads/03-daemonset",
+  "moduleId": "05-workloads",
+  "_meta": {
+    "idPrefix": "k8s-m05-03",
+    "description": "Use IDs: k8s-m05-03-q1, k8s-m05-03-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m05-03-q1",
+      "type": "multiple-choice",
+      "question": "Почему в DaemonSet нет поля spec.replicas, в отличие от Deployment и ReplicaSet?",
+      "options": [
+        { "id": "a", "text": "Это историческое legacy — поле уберут в следующей версии" },
+        { "id": "b", "text": "DaemonSet всегда запускает ровно 1 Pod — больше нельзя" },
+        { "id": "c", "text": "Число Pods определяется числом нод в кластере, удовлетворяющих nodeSelector/affinity — оно динамическое и не задаётся пользователем" },
+        { "id": "d", "text": "replicas всегда равна числу control plane нод" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Семантика DaemonSet — 'один Pod на каждом подходящем узле'. Число подходящих узлов вычисляется динамически: controller смотрит на все Nodes, фильтрует по nodeSelector/nodeAffinity из template, и для каждой такой ноды держит один Pod. Если в кластер добавилась новая нода, удовлетворяющая selector — controller автоматически создаёт на ней Pod. Если ноду удалили — Pod удаляется. Указывать replicas было бы бессмысленно — controller всё равно бы переопределил это значение на 'число нод'.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-03-q2",
+      "type": "multiple-choice",
+      "question": "CNI DaemonSet (calico-node) использует tolerations с operator: Exists без указания key/effect. Зачем такой 'жадный' toleration?",
+      "options": [
+        { "id": "a", "text": "Чтобы получить наивысший приоритет при scheduling по сравнению с другими Pods" },
+        { "id": "b", "text": "Чтобы стартовать на нодах с ЛЮБЫМИ taints, включая not-ready/unreachable — без этого CNI не сможет запуститься на новой ноде, пока она не ready, что создаёт deadlock 'нода не ready без CNI, CNI не стартует на не-ready ноде'" },
+        { "id": "c", "text": "Это устаревший синтаксис из старых версий Kubernetes — современный CNI так не пишет" },
+        { "id": "d", "text": "Для backward compatibility с Pod-ами, которые тоже толерируют всё" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Когда нода присоединяется к кластеру, у неё есть системные taints вроде node.kubernetes.io/not-ready:NoSchedule (нода ещё не ready, потому что не имеет сети, потому что нет CNI). Если CNI Pod не толерирует этот taint — он не запустится на свежей ноде. Без CNI нода никогда не получит сеть → не станет ready → not-ready taint не снимется → CNI никогда не запустится. Deadlock. Поэтому критические системные DaemonSets (CNI, kube-proxy, CSI nodes) используют operator: Exists без key/effect — это толерирует ВСЕ taints. Они стартуют первыми, инициализируют сеть/storage, нода становится ready, taints автоматически снимаются, обычные workloads могут запускаться.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-03-q3",
+      "type": "true-false",
+      "question": "С Kubernetes v1.17 DaemonSet Pods идут через обычный kube-scheduler, а не назначаются на ноду напрямую DaemonSetController-ом.",
+      "correctAnswer": true,
+      "explanation": "До v1.17 DaemonSetController создавал Pods с уже заполненным .spec.nodeName — обходя scheduler. С v1.17 (feature gate ScheduleDaemonSetPods, GA) controller создаёт Pod БЕЗ nodeName, но с nodeAffinity, ссылающимся на конкретную ноду. Scheduler видит этот Pod, делает обычный filtering/scoring и биндит. Преимущества: respect preemption, taint priority, podAntiAffinity, resource quotas. Практическое следствие: DaemonSet Pod может оказаться в Pending, если на ноде нет ресурсов — controller не 'силой' его запустит. Это важно учитывать при выставлении resource requests для DS.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-03-q4",
+      "type": "multiple-choice",
+      "question": "DaemonSet с updateStrategy: OnDelete — что происходит, если изменить image в template?",
+      "options": [
+        { "id": "a", "text": "Controller сразу начинает rolling update по одному Pod на ноде" },
+        { "id": "b", "text": "Template обновляется в API server, но Pods НЕ пересоздаются автоматически; чтобы применить новый template на конкретной ноде, нужно вручную удалить Pod на этой ноде — controller тогда создаст новый с новым template" },
+        { "id": "c", "text": "API server отклонит изменение — OnDelete strategy запрещает обновления" },
+        { "id": "d", "text": "Все Pods на всех нодах удаляются одновременно и создаются заново" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "OnDelete — это manual update strategy. Controller хранит обновлённый template в .spec, но НЕ инициирует пересоздание Pods. Это намеренно: для критичных DaemonSets (CNI, CSI) автоматическое обновление может в момент truncations порвать сеть/storage на ноде. С OnDelete оператор сам решает, когда и какие ноды обновлять, удаляя нужные Pods в окне maintenance. После удаления Pod-а на конкретной ноде controller создаёт новый Pod на этой ноде уже с новым template. Удобно для постепенного rollout по подмножеству нод (canary), без партиций.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-03-q5",
+      "type": "multiple-choice",
+      "question": "Что даёт hostNetwork: true в spec.template.spec DaemonSet-а?",
+      "options": [
+        { "id": "a", "text": "Pod получает приоритет в трафике CNI" },
+        { "id": "b", "text": "Pod использует network namespace ноды напрямую — видит все интерфейсы, может биндиться на порты хоста (контейнер слушает :9100 → это :9100 хоста); требуется для kube-proxy, node-exporter, CNI agents" },
+        { "id": "c", "text": "Pod создаётся с дополнительным сетевым namespace для изоляции от других Pod-ов" },
+        { "id": "d", "text": "Pod может использовать только host networking без CNI plugins" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "hostNetwork: true говорит kubelet/CRI: 'не создавай отдельный network namespace для этого Pod-а, используй namespace ноды'. Контейнер видит eth0 хоста, видит все iptables-правила хоста, биндит порты прямо на интерфейс хоста. Это обходит CNI — Pod не получает Pod IP, его IP совпадает с IP ноды. Use cases: kube-proxy (программирует iptables хоста), node-exporter (слушает :9100 хоста для Prometheus), CNI agents (программируют сеть хоста), хосты с резервированными портами. Минус: уменьшает изоляцию, два таких Pod-а на одной ноде не могут слушать один и тот же порт. Также важно: с hostNetwork нужен dnsPolicy: ClusterFirstWithHostNet, иначе DNS будет хостовый (не cluster DNS).",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

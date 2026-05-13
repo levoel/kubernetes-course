@@ -1,0 +1,138 @@
+{
+  "lessonSlug": "05-workloads/_exam",
+  "moduleId": "05-workloads",
+  "_meta": {
+    "idPrefix": "k8s-m05-exam",
+    "description": "Module exam: 10 questions across workload resources. Use IDs k8s-m05-exam-q1..q10"
+  },
+  "questions": [
+    {
+      "id": "k8s-m05-exam-q1",
+      "type": "multiple-choice",
+      "question": "Какое поле спецификации Deployment является immutable после создания (нельзя изменить через kubectl edit)?",
+      "options": [
+        { "id": "a", "text": "spec.replicas" },
+        { "id": "b", "text": "spec.template.spec.containers[*].image" },
+        { "id": "c", "text": "spec.selector" },
+        { "id": "d", "text": "spec.strategy.type" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "spec.selector в Deployment — immutable после создания. Это защита от ситуации, описанной для ReplicaSet: если бы selector можно было поменять, существующие Pods становились бы orphan, новые создавались бы под новый selector — в кластере появлялись бы 'zombie' replicas. Чтобы изменить selector, нужно удалить Deployment и создать новый. Остальные поля (replicas, image в template, strategy.type) можно менять — изменения template триггерят rolling update, изменение strategy.type — для следующего rollout.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-exam-q2",
+      "type": "multiple-choice",
+      "question": "Deployment с replicas=10, maxSurge=2, maxUnavailable=0 — какие инварианты соблюдаются во время rolling update?",
+      "options": [
+        { "id": "a", "text": "Максимум 10 Pods, минимум 0 доступно" },
+        { "id": "b", "text": "Максимум 12 Pods одновременно, всегда минимум 10 доступно (все старые остаются жить пока новые не ready)" },
+        { "id": "c", "text": "Максимум 8 Pods одновременно, минимум 10 доступно" },
+        { "id": "d", "text": "Конфигурация невалидна — API server отклонит" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "maxSurge=2 даёт лимит на превышение replicas: можно создать до 10+2=12 Pods одновременно. maxUnavailable=0 запрещает иметь хоть один недоступный Pod — это значит controller НЕ убьёт старый Pod, пока новый не станет Ready. Это паттерн 'zero-downtime, дополнительные ресурсы': создаются 2 новых Pods (всего 12), ждём ready, убиваем 2 старых (10 новых + 0 старых = 10 доступно), создаём ещё 2 новых, и так далее. Гарантирует, что в любой момент времени доступно ровно replicas Pods.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-exam-q3",
+      "type": "multiple-choice",
+      "question": "В кластере виден ReplicaSet web-9c2e8a55b с replicas=0, owned by Deployment web. Зачем он существует?",
+      "options": [
+        { "id": "a", "text": "Это garbage — нужно удалить вручную" },
+        { "id": "b", "text": "Это старая ревизия Deployment, сохранённая для возможного rollback; пока replicas=0, она не запускает Pods, но template хранится в etcd; revisionHistoryLimit ограничивает сколько таких ReplicaSet хранить" },
+        { "id": "c", "text": "Это hot standby — controller быстро scale up в случае сбоя текущего RS" },
+        { "id": "d", "text": "Это ReplicaSet под спарковыми Pods, временно scaled down" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Каждая ревизия Deployment = отдельный ReplicaSet. После успешного rollout новый RS scale up до spec.replicas, старый — scale down до 0. Старый РS НЕ удаляется — он остаётся в etcd с replicas=0, чтобы можно было сделать rollback. kubectl rollout undo находит подходящий старый RS и масштабирует его обратно. revisionHistoryLimit (default 10) ограничивает сколько таких 'пустых' RS хранить — старее лимита удаляются (теряется возможность отката на эту ревизию).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m05-exam-q4",
+      "type": "true-false",
+      "question": "DaemonSet без указания nodeSelector запускает Pods на всех узлах кластера, включая control plane.",
+      "correctAnswer": false,
+      "explanation": "По умолчанию control plane ноды в kubeadm-кластерах имеют taint node-role.kubernetes.io/control-plane:NoSchedule. Без соответствующего toleration DaemonSet Pods НЕ создаются на этих нодах. Без указания nodeSelector DS работает на всех УДОВЛЕТВОРЯЮЩИХ нодах — а удовлетворяют те, чьи taints толерируются Pod-ом. Чтобы запустить DS на control plane (типично для мониторинга/логирования), нужно добавить tolerations. Для критичных DS (CNI) часто используют operator: Exists — толерирует все taints, включая not-ready, что позволяет DS стартовать до того как нода станет ready.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-exam-q5",
+      "type": "multiple-choice",
+      "question": "Какая команда правильно создаёт Job с image busybox, который выводит 'hello' и сразу завершается?",
+      "options": [
+        { "id": "a", "text": "kubectl run hello --image=busybox --restart=Never -- echo hello" },
+        { "id": "b", "text": "kubectl create job hello --image=busybox -- echo hello" },
+        { "id": "c", "text": "kubectl deploy hello --image=busybox --type=Job -- echo hello" },
+        { "id": "d", "text": "kubectl run hello --image=busybox --restart=OnFailure --type=job -- echo hello" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl create job — правильная imperative команда. Синтаксис: kubectl create job <name> --image=<image> -- <command>. Команда после '--' передаётся в контейнер. Альтернативно, kubectl create job <name> --from=cronjob/<cronjob-name> создаёт Job из шаблона CronJob (для ручного запуска). Вариант (a) с kubectl run создаёт ОБЫЧНЫЙ Pod (а не Job) с restartPolicy=Never — это близко по поведению, но это не Job-объект, у него нет completions/parallelism/backoffLimit и т.д. Команды deploy и --type=job не существуют.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-exam-q6",
+      "type": "multiple-choice",
+      "question": "CronJob nightly-backup в течение 2 часов не создавал Jobs из-за недоступности kube-controller-manager. После восстановления — какое поведение по умолчанию (без startingDeadlineSeconds)?",
+      "options": [
+        { "id": "a", "text": "CronJob попробует создать все пропущенные Jobs за прошедшие 2 часа" },
+        { "id": "b", "text": "CronJob создаст только последний пропущенный Job" },
+        { "id": "c", "text": "Если controller видит >100 пропущенных тиков, он перестаёт пытаться догнать и логирует error; ничего не запускается, ждётся следующий обычный scheduled time" },
+        { "id": "d", "text": "CronJob будет автоматически удалён" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Без startingDeadlineSeconds у CronJob есть встроенная защита от 'штормов': если controller видит больше 100 пропущенных запусков подряд (например, при schedule='* * * * *' и 2 часа простоя — 120 пропущенных тиков), он отказывается их догонять, логирует error 'too many missed start times' и просто ждёт следующего обычного тика. Это защита от ситуации, когда CronJob создал бы сотни одновременных Jobs, забивающих кластер. Если есть startingDeadlineSeconds — controller пытается запустить тик, только если он опоздал не больше чем на это значение секунд. Для критичных задач рекомендуется ставить startingDeadlineSeconds=N, где N — приемлемое окно опоздания.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-exam-q7",
+      "type": "multiple-choice",
+      "question": "StatefulSet с volumeClaimTemplates: data, replicas=3. Какие PVC будут созданы автоматически?",
+      "options": [
+        { "id": "a", "text": "Один PVC data, который все 3 Pod-а делят (shared storage)" },
+        { "id": "b", "text": "Три PVC: data-0, data-1, data-2 (по индексу)" },
+        { "id": "c", "text": "Три PVC: data-<sts-name>-0, data-<sts-name>-1, data-<sts-name>-2 — по одному PVC на каждый Pod, имя строится по схеме <vct-name>-<pod-name>" },
+        { "id": "d", "text": "PVC не создаются автоматически — нужно создать вручную" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "volumeClaimTemplates — это шаблон PVC. Для каждого Pod-а в StatefulSet controller автоматически создаёт PVC по схеме <vct-name>-<pod-name>, где pod-name = <sts-name>-<ordinal>. Например, при StatefulSet postgres с vct=data и replicas=3 будут PVC: data-postgres-0, data-postgres-1, data-postgres-2. Каждый PVC независимый, имеет свой PV (если storageClass поддерживает dynamic provisioning). При scale up создаётся новый PVC. При scale down PVC ОСТАЮТСЯ (default retention policy — Retain). При удалении StatefulSet тоже остаются — для защиты данных.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m05-exam-q8",
+      "type": "true-false",
+      "question": "При выполнении kubectl scale deploy/web --replicas=10 создаётся новый ReplicaSet с replicas=10, а старый scaled to 0.",
+      "correctAnswer": false,
+      "explanation": "Scaling — это НЕ rollout. Изменение spec.replicas в Deployment просто обновляет это поле в текущем (active) ReplicaSet. Новый RS НЕ создаётся, ревизия НЕ инкрементируется. kubectl rollout history после scale покажет ту же ревизию. Новый RS создаётся ТОЛЬКО при изменении spec.template (image, env, resources, command, и т.д.). Scaling меняет 'сколько' Pod-ов запускать, а rolling update меняет 'каких' Pod-ов запускать. Эти две операции независимы и могут происходить одновременно (controller справится — scale текущего RS + создание нового RS и постепенный shift).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-exam-q9",
+      "type": "multiple-choice",
+      "question": "Команда kubectl delete deploy/web по умолчанию (без --cascade параметра). Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Удалится только Deployment, ReplicaSets и Pods продолжат работать как orphan" },
+        { "id": "b", "text": "Удалится Deployment, garbage collector через ownerReferences каскадно удалит ReplicaSets, потом ReplicaSets каскадно удалят Pods (по умолчанию cascade=background)" },
+        { "id": "c", "text": "API server отклонит удаление, потому что есть зависимые ReplicaSets" },
+        { "id": "d", "text": "Только Pods удалятся, Deployment и RS останутся" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "По умолчанию kubectl delete использует cascade=background — асинхронное каскадное удаление через garbage collector. Иерархия ownerReferences: Deployment owns ReplicaSets, ReplicaSets owns Pods. При удалении Deployment garbage collector обходит дерево и удаляет всё вниз. Альтернативы: cascade=foreground (синхронное удаление, kubectl ждёт пока все зависимые удалены) — полезно когда нужно гарантированно знать, что Pods удалены до возврата управления; cascade=orphan — удалить только сам объект, зависимые остаются жить (Deployment удаляется, RS остаётся, Pods остаются — но без управления).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m05-exam-q10",
+      "type": "multiple-choice",
+      "question": "Для какого из перечисленных use-case Deployment НЕ подходит, нужен StatefulSet?",
+      "options": [
+        { "id": "a", "text": "Stateless HTTP API с 5 replicas за load balancer" },
+        { "id": "b", "text": "Frontend SPA, отдающий статику nginx-ом" },
+        { "id": "c", "text": "PostgreSQL primary + 2 replicas со streaming replication, где replicas настраиваются на DNS-имя primary, а primary знает имена replicas для replication slots" },
+        { "id": "d", "text": "Background worker, обрабатывающий задачи из RabbitMQ очереди (workers взаимозаменяемые)" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Все use-case кроме (c) — stateless: replicas взаимозаменяемые, identity не важна, можно запускать в любом порядке, storage эфемерный или общий. Деплой через Deployment. Кейс (c) — классический StatefulSet: каждая replica имеет уникальную role (primary/secondary), их identity (DNS-имена) используется ДРУГИМИ replicas для replication, каждая нуждается в собственном persistent disk для своей копии данных. Дополнительные требования: ordered start (primary должен встать первым, replicas потом), per-Pod PVC (нельзя shared — данные у каждой replica свои), stable DNS через headless Service для cluster discovery. Deployment не даёт ничего из этого.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

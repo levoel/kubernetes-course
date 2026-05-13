@@ -1,0 +1,80 @@
+{
+  "lessonSlug": "16-deployment-strategies/02-rollback-and-history",
+  "moduleId": "16-deployment-strategies",
+  "_meta": {
+    "idPrefix": "k8s-m16-02",
+    "description": "Use IDs: k8s-m16-02-q1, k8s-m16-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m16-02-q1",
+      "type": "multiple-choice",
+      "question": "kubectl rollout undo deploy/web --to-revision=1 — что технически делает эта команда?",
+      "options": [
+        { "id": "a", "text": "Удаляет все ревизии после rev 1, восстанавливает rev 1 как current" },
+        { "id": "b", "text": "Берёт template из RS с revision=1, копирует в spec.template Deployment-а. Controller замечает изменение → создаёт НОВУЮ ревизию (например, rev 4) с template из rev 1. История сохраняется, не удаляется" },
+        { "id": "c", "text": "Переключает Deployment.spec.replicas обратно на rev 1 значения" },
+        { "id": "d", "text": "Просто меняет annotation kubernetes.io/revision на 1" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Undo — это rolling update в обратную сторону, не 'восстановление'. Шаги: (1) Controller берёт template из target RS (с revision=1). (2) Копирует в spec.template Deployment-а. (3) Замечает изменение template → создаёт новую ревизию с этим template. (4) Запускается обычный rolling update от current версии. Если pod-template-hash нового template совпадает с существующим RS — controller scales его обратно вверх (быстро, образы в кэше). История ревизий сохраняется — можно потом снова undo для возврата.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m16-02-q2",
+      "type": "multiple-choice",
+      "question": "kubectl rollout pause deploy/web → kubectl set image deploy/web nginx=nginx:1.28 → kubectl set env deploy/web LOG_LEVEL=debug → kubectl rollout resume deploy/web. Сколько новых ревизий появится в history?",
+      "options": [
+        { "id": "a", "text": "Две — image и env создают отдельные ревизии" },
+        { "id": "b", "text": "Одна — в paused-состоянии controller не реагирует на изменения template, копит их в spec, после resume создаёт ОДНУ ревизию со всеми изменениями" },
+        { "id": "c", "text": "Три — image, env и resume каждый создают ревизию" },
+        { "id": "d", "text": "Ноль — pause полностью отключает revision tracking" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Pause останавливает DeploymentController от реагирования на изменения template. kubectl set image и set env обновляют spec.template, но новый RS не создаётся. После resume controller видит ОБА изменения вместе, генерирует ОДИН новый pod-template-hash, создаёт ОДИН новый RS, одну новую ревизию. Это типовой production-приём для batch-изменений: pause → накопить все kubectl-команды → resume, чтобы избежать промежуточных rollout-ов.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-02-q3",
+      "type": "multiple-choice",
+      "question": "spec.revisionHistoryLimit=0. Какое последствие для rollback?",
+      "options": [
+        { "id": "a", "text": "Безопаснее — кластер не тратит память на старые RS" },
+        { "id": "b", "text": "Rollback невозможен — старые ReplicaSet с replicas=0 не сохраняются, нет источника template для возврата. Helm rollback тоже становится медленнее (Pod-ы пересоздаются с нуля вместо scale up existing RS)" },
+        { "id": "c", "text": "kubectl rollout undo продолжает работать, использует git" },
+        { "id": "d", "text": "Влияет только на kubectl rollout history, undo работает нормально" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "revisionHistoryLimit=0 значит controller сразу удаляет старые RS после нового rollout. Нет сохранённых template-ов → нет источника для rollback. kubectl rollout undo выдаст error 'unable to find specified revision'. Helm rollback применит старый YAML, но в кластере нет соответствующего RS — controller создаст новый RS с нуля, Pod-ы пересоздаются, image pull заново. Production: revisionHistoryLimit=3-5 типично — небольшая глубина для quick rollback. Default 10 — для dev convenience.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-02-q4",
+      "type": "multiple-choice",
+      "question": "kubectl set image deploy/web nginx=nginx:1.28 (без --record). Через 1 секунду: kubectl annotate deploy/web kubernetes.io/change-cause='Bump nginx 1.28' --overwrite. Что покажет kubectl rollout history?",
+      "options": [
+        { "id": "a", "text": "Новая ревизия с change-cause='Bump nginx 1.28'" },
+        { "id": "b", "text": "Новая ревизия с change-cause=<none> — annotation проставлена ПОСЛЕ создания нового RS, в RS metadata она не попала" },
+        { "id": "c", "text": "Старая ревизия обновится с новой annotation" },
+        { "id": "d", "text": "kubectl annotate выдаст error на already-created RS" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Ловушка change-cause workflow. Annotation на Deployment копируется в новый RS как часть metadata в момент его СОЗДАНИЯ. kubectl set image сразу триггерит создание нового RS — на этот момент annotation на Deployment ещё старая. Через секунду annotation обновлена, но RS уже создан без неё. kubectl rollout history читает annotation из RS, не из Deployment — поэтому показывает <none>. Правильный workflow: либо annotate ДО set image, либо обновить через kubectl apply с annotation и template в одном YAML, либо kubectl patch с обоими полями атомарно. Флаг --record был deprecated с v1.22 и удалён в последующих релизах — на v1.35 остаётся только manual annotation.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m16-02-q5",
+      "type": "multiple-choice",
+      "question": "Зачем существует kubectl rollout restart, если он не меняет ни image, ни env, ни resources?",
+      "options": [
+        { "id": "a", "text": "Это шорткат для kubectl delete pod -l app=web — удаляет Pod-ы массово" },
+        { "id": "b", "text": "Добавляет annotation kubectl.kubernetes.io/restartedAt=<timestamp> в spec.template — это формально меняет template, поэтому controller создаёт новую ревизию и rolling update. Используется когда нужно пересоздать Pod-ы без изменения image (например, чтобы перечитать ConfigMap)" },
+        { "id": "c", "text": "Перезапускает kubelet на нодах" },
+        { "id": "d", "text": "Удаляет и пересоздаёт сам Deployment" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl rollout restart — это хитрый трюк: он добавляет annotation kubectl.kubernetes.io/restartedAt с текущим timestamp В spec.template (не в metadata верхнего Deployment-а). Поскольку pod-template-hash вычисляется из всего template, добавление annotation в template меняет hash → controller считает что template изменён → создаёт новый RS → rolling update. Pod-ы пересоздаются по той же логике, что при обычном update. Use case: приложение читает ConfigMap при старте (не watch-ит) — изменили ConfigMap, kubectl rollout restart deploy/X перезапускает Pod-ы, новые читают новый ConfigMap.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

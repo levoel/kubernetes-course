@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "17-helm-kustomize/02-helm-install-upgrade",
+  "moduleId": "17-helm-kustomize",
+  "_meta": {
+    "idPrefix": "k8s-m17-02",
+    "description": "Use IDs: k8s-m17-02-q1, k8s-m17-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m17-02-q1",
+      "type": "multiple-choice",
+      "question": "Установил release web с --set replicaCount=10. Через неделю — helm upgrade web bitnami/nginx --version 16.0.0 (новая chart-версия). Что станет с replicaCount?",
+      "options": [
+        { "id": "a", "text": "replicaCount останется 10 — Helm всегда reuse предыдущие values" },
+        { "id": "b", "text": "replicaCount сбросится на default из нового chart-а (вероятно 1 или 3), потому что при смене chart версии Helm по умолчанию применяет --reset-values поведение. Custom values из install потеряются. Решения: --reuse-values флаг, либо -f values.yaml с зафиксированным replicaCount, либо --set replicaCount=10 при каждом upgrade" },
+        { "id": "c", "text": "Helm выдаст error: нельзя upgrade без явного --reset или --reuse" },
+        { "id": "d", "text": "replicaCount станет 0 (нет default)" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это самая частая ошибка с helm upgrade. При смене chart версии default поведение — это --reset-values: используются дефолты нового chart + текущие -f и --set. Custom replicaCount из install потерян. Solutions: (1) --reuse-values — взять final values предыдущего release. (2) Хранить values.yaml в git и всегда передавать -f values.yaml. Production-rule: НИКОГДА не делать install/upgrade без -f values.yaml. --set только для CI-injected переменных (git SHA, build number).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-02-q2",
+      "type": "multiple-choice",
+      "question": "helm rollback web 2 — что произойдёт с history и с активной ревизией?",
+      "options": [
+        { "id": "a", "text": "Revision 2 станет активной, все revisions после удаляются" },
+        { "id": "b", "text": "Helm берёт rendered manifests из Release Secret revision 2, создаёт НОВЫЙ Secret revision N+1 (где N — последняя) с этим state, применяет manifests. В history появляется новая запись 'Rollback to 2'. Helm всегда forward-only — rollback это новая ревизия со state target-ревизии" },
+        { "id": "c", "text": "Helm удалит revisions 3 и выше, revision 2 станет deployed" },
+        { "id": "d", "text": "Helm перезапишет revision 2 текущим временем, остальные не трогает" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Helm forward-only: каждая операция (install, upgrade, rollback) создаёт новую revision. helm rollback web 2: (1) Читает Release Secret sh.helm.release.v1.web.v2 для получения rendered manifests из той ревизии. (2) Создаёт новый Secret v(N+1) со status=deployed, копия state из v2. (3) Старая активная ревизия N меняет статус на superseded. (4) Применяет manifests через apiserver — K8s делает обычный rolling update Deployment-ов. В helm history добавляется запись 'Rollback to 2' с новой revision N+1. Старые ревизии остаются в Secrets (до history-max).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-02-q3",
+      "type": "true-false",
+      "question": "helm install web bitnami/nginx --set image.tag=1.25 корректно установит image тег '1.25' как строку.",
+      "correctAnswer": false,
+      "explanation": "Это классическая ловушка --set. Helm парсит value по auto-detected типу. 1.25 выглядит как float — становится float 1.25. После toYaml в template он рендерится без quotes, и в финальном manifest image будет nginx:1.25 (всё ещё может работать, потому что Docker registry tolerant), но при сложных case (например, --set image.tag=2 — integer 2) image становится nginx:2 (без quotes), что может быть проблемой. Fix: --set-string image.tag=1.25 (принудительно string) или -f values.yaml с явным quote: image: { tag: \"1.25\" }. Production-rule: image tags ВСЕГДА через values.yaml как quoted strings.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-02-q4",
+      "type": "multiple-choice",
+      "question": "В CI pipeline нужен идемпотентный deployment: если release не существует — install, если есть — upgrade. Команда?",
+      "options": [
+        { "id": "a", "text": "if helm list grep web; then helm upgrade; else helm install; fi" },
+        { "id": "b", "text": "helm upgrade --install web bitnami/nginx -f values.yaml --namespace web --create-namespace --atomic --wait --timeout 5m" },
+        { "id": "c", "text": "helm install --force web bitnami/nginx" },
+        { "id": "d", "text": "helm replace web bitnami/nginx" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "helm upgrade --install — это идиоматичный flow для CI/CD. Если release не существует — выполнит install. Если существует — upgrade. Дополнительные production-flags: --atomic (auto-rollback при failure), --wait (блокировать до Ready состояния всех resources), --timeout (как долго ждать). Без --wait/--atomic Helm считает upgrade успешным сразу после apply manifests, без проверки реального health Pod-ов. С атомарным flag-ом — pipeline fails корректно при CrashLoopBackOff. --create-namespace создаёт namespace если нет (Helm 3.2+).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-02-q5",
+      "type": "multiple-choice",
+      "question": "helm template ./mychart vs helm install --dry-run — в чём ключевая разница?",
+      "options": [
+        { "id": "a", "text": "Разницы нет, это синонимы" },
+        { "id": "b", "text": "helm template — клиентский render: подставляет values в templates, выводит final YAML. Никакого взаимодействия с apiserver, работает без kubeconfig. helm install --dry-run отправляет manifests на apiserver с ?dryRun=All — apiserver выполняет admission controllers, validation, defaulting, проверяет RBAC и конфликты с существующими resources, но не персистит. --dry-run требует cluster connection, validation на server-side" },
+        { "id": "c", "text": "helm template более новая команда, заменяет --dry-run" },
+        { "id": "d", "text": "helm template только для chart-ов на диске, --dry-run только для repo" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Принципиально разные вещи. helm template — pure client-side rendering: читает chart, подставляет values, выводит final YAML. Не общается с apiserver. Работает offline. Использования: CI templates check, GitOps render для применения через kubectl, debug 'что Helm рендерит'. helm install --dry-run общается с apiserver, передаёт manifests с dryRun=All — apiserver применяет admission controllers (mutating + validating webhooks), schema validation, RBAC checks, обнаруживает конфликты (например, ConfigMap уже существует), но не персистит изменения. Use case: pre-apply validation в кластере.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

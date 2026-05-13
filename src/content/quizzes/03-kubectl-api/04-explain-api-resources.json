@@ -1,0 +1,121 @@
+{
+  "lessonSlug": "03-kubectl-api/04-explain-api-resources",
+  "moduleId": "03-kubectl-api",
+  "_meta": {
+    "idPrefix": "k8s-m03-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m03-04-q1",
+      "type": "multiple-choice",
+      "question": "Команда `kubectl get pods` — что физически уходит на apiserver?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Бинарный gRPC-запрос с метаданными в headers"
+        },
+        {
+          "id": "b",
+          "text": "HTTP GET-запрос на /api/v1/namespaces/<current-namespace>/pods?limit=500 с заголовками Authorization: Bearer <token> (или client-cert), Accept: application/json. apiserver проходит authn→authz→storage(etcd read)→возвращает JSON со списком Pod-ов"
+        },
+        {
+          "id": "c",
+          "text": "WebSocket-подключение, в котором передаётся команда get pods"
+        },
+        {
+          "id": "d",
+          "text": "kubectl получает данные напрямую из etcd, минуя apiserver"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl — обычный HTTP-клиент над Kubernetes REST API. Структура URL: для core group (v1) — /api/v1/..., для остальных groups — /apis/<group>/<version>/.... Namespace-scoped ресурсы имеют префикс /namespaces/<ns>/, cluster-scoped — без него. kubectl сам формирует URL по resource type и current-namespace (или -n флагу), добавляет auth headers из kubeconfig, отправляет TLS-запрос на server URL. apiserver — это HTTP сервер на Go (net/http), который при получении запроса проходит pipeline: TLS termination → authn (token/cert/OIDC validation) → authz (RBAC check) → admission (для write-операций) → storage layer (etcd для большинства ресурсов, можно увидеть через --raw). Для GET — только authn + authz + storage. Ответ — JSON (или protobuf, если в Accept). kubectl парсит JSON, форматирует в таблицу (server возвращает type=Table через специальный Accept-header). gRPC используется для CRI/CSI/CNI plugin'ов внутри K8s, но не в client-server между kubectl и apiserver. WebSocket — только для exec/attach/portforward (long-running interactive).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-04-q2",
+      "type": "multiple-choice",
+      "question": "На CKAD нужно создать Pod с emptyDir-volume, mountPath /cache, sizeLimit 1Gi. Документация недоступна (или закрыта браузером). Как через kubectl explain быстро узнать структуру?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Запомнить наизусть"
+        },
+        {
+          "id": "b",
+          "text": "kubectl explain pod.spec.volumes --recursive — список типов volume, видим emptyDir. kubectl explain pod.spec.volumes.emptyDir --recursive — поля внутри: medium, sizeLimit. kubectl explain pod.spec.containers.volumeMounts --recursive — mountPath, name, subPath. За 10 секунд знаем все имена полей"
+        },
+        {
+          "id": "c",
+          "text": "Сделать kubectl create -f с заведомо неправильным YAML, прочитать ошибку"
+        },
+        {
+          "id": "d",
+          "text": "Установить специальный плагин для генерации YAML"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl explain --recursive — главный инструмент навигации по API без документации. Он работает с OpenAPI schema, которую apiserver отдаёт по /openapi/v3, и показывает всё дерево полей рекурсивно. Для emptyDir-сценария: (1) pod.spec.volumes — список типов volume (configMap, secret, emptyDir, hostPath, persistentVolumeClaim, projected и т.д.). (2) pod.spec.volumes.emptyDir — два поля: medium (Memory или пустое=диск) и sizeLimit. (3) pod.spec.containers.volumeMounts — что Pod монтирует: name (ссылка на volumes), mountPath, subPath, readOnly. Финальный YAML: spec.volumes: [{name: cache, emptyDir: {sizeLimit: 1Gi}}], spec.containers.volumeMounts: [{name: cache, mountPath: /cache}]. Это занимает 30 секунд против минут поиска в документации. На CKAD документация открыта в браузере, но переключение туда-обратно тратит время; explain работает в том же терминале. Преимущество: explain работает и для CRD (например, kubectl explain certificate.cert-manager.io --recursive после установки cert-manager).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-04-q3",
+      "type": "true-false",
+      "question": "Команда `kubectl get --raw '/api/v1/namespaces/default/pods'` использует те же credentials из kubeconfig, что и обычный `kubectl get pods`, но не делает форматирования ответа — возвращает чистый JSON apiserver-а.",
+      "correctAnswer": "true",
+      "explanation": "kubectl --raw — это специальный режим, в котором kubectl делает HTTP-запрос на указанный path (без построения URL по resource type) и возвращает body ответа как есть, без таблицы, без полей, без сортировки. Все остальные части механизма работают как обычно: kubectl читает kubeconfig, использует TLS с указанным CA, добавляет auth headers (token или client-cert), отправляет на server URL. Это полезно для: (1) Дебага — увидеть точный JSON, который вернул apiserver. (2) Доступа к нестандартным endpoint'ам, для которых нет kubectl-команды: /healthz, /livez, /readyz, /metrics, /version, /openapi/v3, custom subresources (/status, /scale, /eviction). (3) Скриптов на jq/jsonpath. (4) Изучения, как формируется URL для конкретного resource — можно посмотреть в kubectl -v=8 какой path сформирован, затем повторить через --raw для отладки. Альтернатива — kubectl proxy, который поднимает локальный HTTP-сервер и проксирует на apiserver с auth, тогда можно curl-ом на localhost.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-04-q4",
+      "type": "multiple-choice",
+      "question": "kubectl ведёт себя странно: команда возвращает не то, что ожидаете. Какая команда покажет реальный HTTP-запрос, который kubectl отправляет на apiserver?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl debug"
+        },
+        {
+          "id": "b",
+          "text": "kubectl -v=6 (URLs + методы), kubectl -v=8 (+headers и bodies), kubectl -v=9 (+эквивалент curl-команды). Это встроенный verbose logging, который покажет всю HTTP-активность, включая auth headers (token замаскирован), путь, body запроса, статус и body ответа"
+        },
+        {
+          "id": "c",
+          "text": "Установить tcpdump и снифать сеть"
+        },
+        {
+          "id": "d",
+          "text": "kubectl trace"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl -v=<N> — встроенный verbosity flag для отладки. Уровни: 0 — default (только output), 4 — debug (что kubectl делает), 6 — HTTP URLs и методы, 7 — добавляет request headers, 8 — добавляет request и response bodies, 9 — добавляет curl equivalent commands. Для большинства проблем достаточно -v=6 или -v=8. Пример: kubectl -v=8 get pods покажет 'GET https://10.0.0.1:6443/api/v1/namespaces/default/pods?limit=500', headers (Authorization масочный, User-Agent, Accept), Response Status 200 OK, Response Body — реальный JSON. Если apiserver возвращает 403, видно подробное сообщение об RBAC. Если 404 — не тот path. Если timeout — нет ответа. -v=9 дополнительно генерирует команду curl, которую можно скопировать и запустить отдельно — если curl работает, а kubectl нет, проблема в kubectl; если оба не работают — в auth или network. tcpdump теоретически работал бы, но TLS-трафик зашифрован, расшифровать без mTLS keys невозможно. -v= даёт нужную информацию из самого kubectl до шифрования.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-04-q5",
+      "type": "multiple-choice",
+      "question": "Что показывает `kubectl api-resources --namespaced=false`?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Все ресурсы кластера"
+        },
+        {
+          "id": "b",
+          "text": "Только ресурсы, которые НЕ принадлежат namespace (cluster-scoped): Node, Namespace, PersistentVolume, ClusterRole, ClusterRoleBinding, StorageClass, CustomResourceDefinition, IngressClass, PriorityClass и т.д. Это глобальные объекты, у которых нет namespace metadata"
+        },
+        {
+          "id": "c",
+          "text": "Ресурсы, которые в данный момент не находятся ни в одном namespace"
+        },
+        {
+          "id": "d",
+          "text": "Custom Resources, для которых не указан namespace в CRD"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubectl api-resources имеет колонку NAMESPACED со значениями true/false. Это статическое свойство type'а: при регистрации ресурса (для встроенных — встроено в apiserver; для CRD — в CustomResourceDefinition.spec.scope) указывается Namespaced или Cluster. --namespaced=false фильтрует только cluster-scoped. Главные cluster-scoped ресурсы: Node (узлы кластера), Namespace (сами namespaces), PersistentVolume (реальные диски, доступные из любого namespace), ClusterRole/ClusterRoleBinding (RBAC, охватывающий все namespaces), StorageClass (тип storage), IngressClass (тип Ingress controller), PriorityClass (приоритеты scheduling), CustomResourceDefinition (определения CRD), APIService, FlowSchema. Для cluster-scoped ресурсов команды игнорируют -n. Для них же RBAC прав требуется через ClusterRole, не Role (Role работает только в namespace). Это знание помогает решать задачи: 'создать NetworkPolicy' — namespace-scoped, нужно указать -n; 'создать StorageClass' — cluster-scoped, namespace не важен.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

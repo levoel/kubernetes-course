@@ -1,0 +1,121 @@
+{
+  "lessonSlug": "03-kubectl-api/02-imperative-vs-declarative",
+  "moduleId": "03-kubectl-api",
+  "_meta": {
+    "idPrefix": "k8s-m03-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m03-02-q1",
+      "type": "multiple-choice",
+      "question": "На CKAD-задаче 'создайте Deployment web с image nginx:1.27, 3 репликами, в namespace prod, с requests cpu=100m memory=128Mi'. Какой workflow самый эффективный по времени?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Открыть документацию, скопировать template Deployment, заменить значения, kubectl apply"
+        },
+        {
+          "id": "b",
+          "text": "Написать YAML с нуля в vim — все поля знаю наизусть"
+        },
+        {
+          "id": "c",
+          "text": "k -n prod create deployment web --image=nginx:1.27 --replicas=3 $do > d.yaml && vim d.yaml (добавить resources) && k apply -f d.yaml. Imperative генерирует заготовку, dry-run даёт YAML, vim — точечная правка для не-CLI полей (resources), apply — финал. ~60 секунд"
+        },
+        {
+          "id": "d",
+          "text": "kubectl run web --image=nginx:1.27 --replicas=3 — но это создаёт Pod, не Deployment"
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "CKAD-стратегия скорости: imperative + dry-run генерирует 80% YAML за вас. kubectl create deployment покрывает image, replicas, name, labels, selector — это самые объёмные поля. После dry-run остаётся добавить только то, что imperative не поддерживает (resources, env, volumes, probes — для них нет --requests CPU флага у kubectl create deployment). Время: imperative+dry-run = 5 сек, vim для правки = 30 сек, apply = 2 сек. Итого ~60 секунд против 5-10 минут на ручное написание YAML. На экзамене 15-20 задач за 2 часа — без этого паттерна не уложиться. Вариант (a) теряет время на поиск шаблона в документации; (b) — без точного запоминания всех поле/отступы YAML будет битый; (d) kubectl run создаёт Pod, не Deployment (раньше с --generator=deployment, сейчас deprecated).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m03-02-q2",
+      "type": "multiple-choice",
+      "question": "Что происходит при `kubectl apply -f deploy.yaml`, если в YAML вы убрали поле, которое присутствует в last-applied annotation? Например, удалили env-переменную из container.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Поле останется в etcd — apply никогда не удаляет существующие поля"
+        },
+        {
+          "id": "b",
+          "text": "3-way merge: поле было в last-applied, нет в desired (текущий YAML) — apply отправит patch, который удаляет это поле в etcd"
+        },
+        {
+          "id": "c",
+          "text": "kubectl выдаст ошибку 'field removed not supported'"
+        },
+        {
+          "id": "d",
+          "text": "Поле сохранится, но станет immutable"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Ключевая логика 3-way merge: apply сравнивает desired (текущий YAML), last-applied (annotation от прошлого apply) и actual (в etcd). Правило для удаления: если поле БЫЛО в last-applied и НЕТ в desired — пользователь явно его убрал, патч должен удалить это поле в actual. Это позволяет declarative-стилю работать: вы редактируете YAML как source of truth, удаляя/добавляя поля, и apply приводит cluster к этому состоянию. Без 3-way merge удаление было бы невозможно — пришлось бы делать kubectl patch с null. Контрпример (когда поле НЕ трогается): поле есть в actual, но НЕТ в last-applied (значит, добавил его другой controller — HPA, webhook) — apply его сохраняет. Это two paths из одного механизма: 'я владею полем, если оно было в моём last-applied; я не трогаю чужое'. Annotation kubectl.kubernetes.io/last-applied-configuration хранит полный JSON прошлого YAML для именно такого сравнения.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-02-q3",
+      "type": "true-false",
+      "question": "kubectl create -f и kubectl apply -f идемпотентны — оба можно запускать повторно без побочных эффектов.",
+      "correctAnswer": "false",
+      "explanation": "Только apply идемпотентен. create -f при повторном запуске возвращает ошибку AlreadyExists, потому что create — это POST к коллекции, который требует, чтобы объекта с таким именем не существовало. apply — это upsert через PATCH (или PUT для server-side apply): создаёт, если нет, обновляет, если есть, без ошибок при повторе. Это критично для CI/CD: kubectl apply -f manifests/ можно запускать в каждом деплое, и оно молча применит изменения или ничего не сделает. С create -f первый запуск работает, второй ломает pipeline. Также apply поддерживает идемпотентность через annotation last-applied, которая позволяет вычислять минимальный patch вместо полной перезаписи — это снижает шанс конфликтов с controllers. На CKAD используйте apply для всех операций модификации; create -f резервируйте для одноразовой генерации (с --dry-run=client -o yaml) или когда нужно явно ловить ошибку 'уже существует'.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-02-q4",
+      "type": "multiple-choice",
+      "question": "Различие между `--dry-run=client` и `--dry-run=server`?",
+      "options": [
+        {
+          "id": "a",
+          "text": "client делает запрос дважды для проверки, server — один раз"
+        },
+        {
+          "id": "b",
+          "text": "client — kubectl формирует YAML локально и НЕ шлёт запрос на apiserver, никакой валидации схемы; server — запрос идёт на apiserver с заголовком dryRun=All, apiserver прогоняет authn/authz/admission/validation/defaulting, возвращает финальный объект, но НЕ сохраняет в etcd"
+        },
+        {
+          "id": "c",
+          "text": "client работает быстрее, потому что использует кэшированную схему"
+        },
+        {
+          "id": "d",
+          "text": "Разницы нет, оба синонима"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Принципиальная разница в том, чьими глазами проверяется операция. client — kubectl формирует объект по своим правилам (использует кэшированную OpenAPI schema или встроенные дефолты), не отправляет запрос, не видит admission webhooks, не видит defaulting от apiserver (например, LimitRange добавляет resources в Pod при создании — client этого не покажет). server — реальный запрос на apiserver с ?dryRun=All, apiserver проходит ВЕСЬ pipeline (auth → mutating admission → validating admission → defaulting → schema validation) и возвращает финальный объект, как если бы он был сохранён, но без записи в etcd. Когда что выбирать: client для скорости и работы offline (генерация YAML заготовок), server для уверенности 'это точно применится без ошибок' (особенно когда есть admission webhooks вроде Kyverno/OPA, которые могут отклонить или мутировать объект). На CKAD client достаточно для большинства задач, server — для уверенности при использовании ResourceQuota и LimitRange (они применяются через admission).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m03-02-q5",
+      "type": "multiple-choice",
+      "question": "У Deployment включён HPA, который меняет spec.replicas с 3 до 10 при нагрузке. Вы каждые 10 минут запускаете `kubectl apply -f deploy.yaml` (replicas: 3) из CI. Что произойдёт с replicas?",
+      "options": [
+        {
+          "id": "a",
+          "text": "replicas будут прыгать: HPA ставит 10, apply сбрасывает на 3, HPA снова поднимает — race condition"
+        },
+        {
+          "id": "b",
+          "text": "apply сравнит desired.replicas=3 с last-applied.replicas=3 — значение не менялось, поэтому в patch не попадает, реальное значение в etcd (10) НЕ трогается. HPA продолжает работать без помех"
+        },
+        {
+          "id": "c",
+          "text": "apiserver вернёт ошибку конфликта"
+        },
+        {
+          "id": "d",
+          "text": "replicas сбросится на 3 при каждом apply"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это спроектированное поведение apply — дружить с автоматическими контроллерами. 3-way merge: для каждого поля смотрит desired (3), last-applied (3 с прошлого apply), actual (10 от HPA). Логика: значение в desired равно значению в last-applied → пользователь не намеревался менять это поле → patch его не включает → actual остаётся как есть. Apply сбросил бы replicas только если бы вы изменили число в YAML (с 3 на 5) — тогда desired != last-applied, поле попадает в patch. С kubectl replace -f такое бы не работало: replace делает PUT с полным объектом, перезаписывая всё, включая replicas. Поэтому совет: для Deployment-ов с HPA используйте apply (никогда replace), и в YAML либо вообще не указывайте replicas, либо ставьте начальное значение и забываете о нём. Server-Side Apply пошёл дальше: явно отслеживает managedFields — какой клиент 'владеет' каким полем. Если CI владеет replicas и HPA владеет replicas — apiserver вернёт 409 Conflict, и придётся явно сказать --force-conflicts кто главный.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

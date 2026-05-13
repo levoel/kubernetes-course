@@ -1,0 +1,105 @@
+{
+  "lessonSlug": "11-multi-container-patterns/04-adapter-pattern",
+  "moduleId": "11-multi-container-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m11-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m11-04-q1",
+      "type": "multiple-choice",
+      "question": "Чем adapter pattern концептуально отличается от sidecar?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Adapter — это синоним sidecar, разницы нет."
+        },
+        {
+          "id": "b",
+          "text": "Sidecar добавляет НОВУЮ функциональность (отправка логов, метрик наружу). Adapter ПРЕОБРАЗУЕТ существующий output main в формат для внешней системы (proprietary → JSON, native → Prometheus exposition)."
+        },
+        {
+          "id": "c",
+          "text": "Adapter работает только с базами данных, sidecar только с логами."
+        },
+        {
+          "id": "d",
+          "text": "Adapter обязательно в spec.containers, sidecar в spec.initContainers."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Sidecar добавляет новую функциональность; adapter — преобразует существующий output без новой семантической функциональности. В YAML отличия нет — обоих реализуются как initContainer + restartPolicy: Always (sidecar GA). Разделение концептуальное, для проектирования.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m11-04-q2",
+      "type": "multiple-choice",
+      "question": "Redis Pod с redis_exporter рядом для Prometheus. По какому каналу exporter общается с Redis?",
+      "options": [
+        {
+          "id": "a",
+          "text": "По локальной сети Kubernetes через Service redis.default.svc."
+        },
+        {
+          "id": "b",
+          "text": "Через emptyDir файл /var/redis.dump."
+        },
+        {
+          "id": "c",
+          "text": "Через localhost (shared network namespace Pod): exporter connects на localhost:6379 как обычный Redis client, опрашивает INFO/CONFIG, переводит в Prometheus format."
+        },
+        {
+          "id": "d",
+          "text": "По UDS unix domain socket /var/run/redis.sock из root filesystem."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Контейнеры в Pod делят network namespace — localhost между ними. redis_exporter подключается к localhost:6379 (RESP protocol), периодически опрашивает Redis, переводит в Prometheus exposition format и expose на localhost:9121/metrics. Prometheus scrape Pod_IP:9121.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-04-q3",
+      "type": "multiple-choice",
+      "question": "Vendor binary (closed source) пишет метрики в файл /var/metrics/app.json. Нужно Prometheus scrape. Лучший вариант?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Patch source code app — невозможно, closed source."
+        },
+        {
+          "id": "b",
+          "text": "Sidecar adapter (initContainer + restartPolicy: Always) с image file-to-prometheus exporter, mount-ит emptyDir /var/metrics shared с main, читает app.json, expose как /metrics на :9090."
+        },
+        {
+          "id": "c",
+          "text": "Изменить vendor binary через docker layer hack."
+        },
+        {
+          "id": "d",
+          "text": "Sidecar логгер, который грузит файл в Loki."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это типичный adapter use case: source формат (file JSON) → target формат (Prometheus exposition). Pod-level emptyDir shared между app и adapter. App пишет в /var/metrics/app.json, adapter читает, парсит, exposes HTTP /metrics. Prometheus scrape Pod_IP:9090. Источник не модифицируется.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m11-04-q4",
+      "type": "true-false",
+      "question": "Если вы можете модифицировать код main приложения, adapter всё равно лучше sidecar.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Когда код в ваших руках — лучше изменить app, чем добавлять adapter. Добавление Prometheus client library и /metrics endpoint в app проще и эффективнее, чем тащить exporter рядом (два процесса, CPU/memory, две точки отказа). Adapter — escape hatch для vendor binaries, legacy, closed-source случаев, когда модификация дорога или невозможна.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+# Service selectом ловит ОБА Deployment'а через общий label app=web.
+# kube-proxy создаёт iptables rules с probability'ями для каждого endpoint'а.
+# Доля canary-трафика = #canary_pods / (#canary_pods + #stable_pods).
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: canary-lab
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+    # ВАЖНО: НЕТ track: stable / canary — выбирает обе версии
+  ports:
+    - port: 80
+      targetPort: 80
+      protocol: TCP

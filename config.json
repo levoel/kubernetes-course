@@ -1,0 +1,56 @@
+{
+  "id": "kubernetes-course",
+  "title": "Kubernetes (CKAD)",
+  "description": "Глубокий курс по Kubernetes, полностью покрывающий программу сертификации Certified Kubernetes Application Developer (CKAD v1.35). От архитектуры control plane и kubelet до production-паттернов deployment, observability, networking и security. Не «20 команд kubectl», а понимание того, что происходит за каждой командой: reconcile loops в controllers, watch-streams в API server, iptables за Services, и сетевая модель CNI.",
+  "author": "Lev Neganov",
+  "difficulty": "advanced",
+  "language": "ru",
+  "version": "1.0.0",
+  "modules": [
+    { "id": "00-course-intro", "title": "Введение в курс" },
+    { "id": "01-kubernetes-landscape", "title": "Что такое Kubernetes и CKAD" },
+    { "id": "02-architecture", "title": "Архитектура Kubernetes" },
+    { "id": "03-kubectl-api", "title": "kubectl и Kubernetes API" },
+    { "id": "04-pods-images", "title": "Pods и Container Images" },
+    { "id": "05-workloads", "title": "Workload Resources" },
+    { "id": "06-configmaps-secrets", "title": "ConfigMaps и Secrets" },
+    { "id": "07-storage", "title": "Storage: Volumes, PV, PVC" },
+    { "id": "08-services-networking", "title": "Services и Networking" },
+    { "id": "09-ingress-gateway", "title": "Ingress и Gateway API" },
+    { "id": "10-network-policies", "title": "NetworkPolicies" },
+    { "id": "11-multi-container-patterns", "title": "Multi-container Pod Patterns" },
+    { "id": "12-probes", "title": "Probes и Health Checks" },
+    { "id": "13-resource-management", "title": "Resource Management и QoS" },
+    { "id": "14-security", "title": "Security: SecurityContext, ServiceAccount, RBAC" },
+    { "id": "15-observability-debugging", "title": "Observability и Debugging" },
+    { "id": "16-deployment-strategies", "title": "Deployment Strategies" },
+    { "id": "17-helm-kustomize", "title": "Helm и Kustomize" },
+    { "id": "18-crds-operators", "title": "CRDs, Operators, Admission Control" },
+    { "id": "19-production-patterns", "title": "Production Patterns" },
+    { "id": "20-ckad-exam", "title": "CKAD Exam Preparation" }
+  ],
+  "tags": [
+    "kubernetes",
+    "k8s",
+    "ckad",
+    "cncf",
+    "cloud-native",
+    "containers",
+    "orchestration",
+    "devops",
+    "platform-engineering"
+  ],
+  "prerequisites": {
+    "courses": [],
+    "external": [
+      "Базовое знание Linux: процессы, файловая система, network namespaces (понятие)",
+      "Опыт работы с Docker / любым container runtime: docker build, docker run, образы, тэги",
+      "Знание YAML: синтаксис, anchors не требуются, но lists и nested objects обязательны",
+      "Командная строка bash/zsh: pipes, grep, jq на базовом уровне"
+    ]
+  },
+  "estimatedHours": 70,
+  "pricing": {
+    "type": "free"
+  }
+}

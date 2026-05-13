@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "20-ckad-exam/03-kubectl-shortcuts-aliases",
+  "moduleId": "20-ckad-exam",
+  "_meta": {
+    "idPrefix": "k8s-m20-03",
+    "description": "kubectl aliases and productivity. IDs: k8s-m20-03-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m20-03-q1",
+      "type": "multiple-choice",
+      "question": "Какие aliases/env variables — must-have setup в начале экзамена?",
+      "options": [
+        { "id": "a", "text": "alias k=kubectl; export do='--dry-run=client -o yaml'; alias n=now" },
+        { "id": "b", "text": "alias k=kubectl; export do='--dry-run=client -o yaml'; export now='--grace-period=0 --force'" },
+        { "id": "c", "text": "alias kctl=kubectl; export DRY='--dry-run'" },
+        { "id": "d", "text": "Достаточно alias k=kubectl, остальное не нужно" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Стандартный CKAD setup: alias k=kubectl (экономия 7 символов на каждой команде), export do='--dry-run=client -o yaml' (для генерации YAML templates), export now='--grace-period=0 --force' (для мгновенного delete без graceful shutdown). Использование: k run nginx --image=nginx $do > pod.yaml; k delete pod nginx $now. Эти 3 setup строки экономят 15+ минут typing за экзамен.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-03-q2",
+      "type": "multiple-choice",
+      "question": "После source <(kubectl completion bash) autocomplete для команды kubectl работает, но для alias k — нет. Что нужно дополнительно?",
+      "options": [
+        { "id": "a", "text": "Перезагрузить shell" },
+        { "id": "b", "text": "Выполнить complete -F __start_kubectl k" },
+        { "id": "c", "text": "alias k='kubectl --completion'" },
+        { "id": "d", "text": "Это невозможно — bash не поддерживает completion для aliases" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "По умолчанию bash не переносит completion с команды на её alias. Команда complete -F __start_kubectl k явно регистрирует функцию completion (которая создаётся через source <(kubectl completion bash)) для команды 'k'. После этого k get po<TAB> работает идентично kubectl get po<TAB>. Без этого autocomplete работает только для kubectl, а вы пишете k — это критическая потеря времени на экзамене.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-03-q3",
+      "type": "multiple-choice",
+      "question": "Зачем нужно set paste в ~/.vimrc на экзамене?",
+      "options": [
+        { "id": "a", "text": "Это включает paste mode по умолчанию" },
+        { "id": "b", "text": "Отключает auto-indent при вставке текста — иначе vim ломает YAML отступы при копировании из kubernetes.io/docs" },
+        { "id": "c", "text": "Включает буфер обмена x11" },
+        { "id": "d", "text": "Это не нужно — vim корректно paste по умолчанию" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Без set paste: копируете YAML из kubernetes.io, paste в vim — vim применяет свой auto-indent поверх существующего, ломая отступы. Например, 2-пробельный отступ становится 4-пробельным после второй строки. Результат — invalid YAML, syntax error при kubectl apply. С set paste vim вставляет текст as-is. Также set ts=2 sw=2 et (tabstop=2, shiftwidth=2, expandtab) — обязательно для YAML.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-03-q4",
+      "type": "multiple-choice",
+      "question": "Команда для генерации YAML template Deployment 'web' с image nginx и replicas=3 БЕЗ применения?",
+      "options": [
+        { "id": "a", "text": "kubectl create deploy web --image=nginx --replicas=3" },
+        { "id": "b", "text": "kubectl run web --image=nginx --replicas=3 --dry-run=client -o yaml > deploy.yaml" },
+        { "id": "c", "text": "kubectl create deploy web --image=nginx --replicas=3 --dry-run=client -o yaml > deploy.yaml" },
+        { "id": "d", "text": "kubectl apply -f deploy.yaml --dry-run" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "kubectl create deploy web --image=nginx --replicas=3 --dry-run=client -o yaml > deploy.yaml. Или с alias: k create deploy web --image=nginx --replicas=3 $do > deploy.yaml. --dry-run=client — не отправлять на сервер, только сгенерировать YAML локально. -o yaml — формат вывода. > deploy.yaml — записать в файл. kubectl run для Pod, kubectl create deploy для Deployment. Затем редактируете deploy.yaml в vim и применяете k apply -f deploy.yaml.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m20-03-q5",
+      "type": "true-false",
+      "question": "kubectl explain pod.spec.containers.securityContext --recursive быстрее чем поиск по kubernetes.io/docs.",
+      "correctAnswer": true,
+      "explanation": "Да, kubectl explain работает мгновенно — миллисекунды, без переключения вкладок. Возвращает точную schema для вашей kubectl/cluster version. --recursive показывает все вложенные поля. Используйте: explain для забытых syntax полей YAML, docs для концепций и примеров использования. На экзамене это критичная разница: explain экономит 30 секунд на каждый lookup vs 30+ секунд в docs.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

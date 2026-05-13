@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "07-storage/03-storage-class-dynamic",
+  "moduleId": "07-storage",
+  "_meta": {
+    "idPrefix": "k8s-m07-03",
+    "description": "Use IDs: k8s-m07-03-q1, k8s-m07-03-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m07-03-q1",
+      "type": "multiple-choice",
+      "question": "EKS кластер с nodes в трёх AZ (us-east-1a/b/c), SC ebs.csi.aws.com с volumeBindingMode: Immediate. Pods Deployment-а время от времени застревают в ContainerCreating с FailedAttachVolume (Multi-Attach). Корень причины?",
+      "options": [
+        { "id": "a", "text": "Driver bug в ebs.csi.aws.com — обновить до новой версии" },
+        { "id": "b", "text": "Provisioner с Immediate binding создаёт EBS volume в произвольной AZ; scheduler потом может зашедулить Pod на node в другой AZ — EBS zonal storage, attach между AZ невозможен; решение — переключить SC на WaitForFirstConsumer" },
+        { "id": "c", "text": "Недостаточно EBS quota в одной из AZ" },
+        { "id": "d", "text": "Конфликт IAM permissions у EKS service role" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это классическая ошибка multi-AZ storage. Volume binding mode Immediate означает: PVC создан → provisioner немедленно создаёт PV. Не знаем ещё, где будет Pod — выбираем AZ как можем (часто round-robin или random). Когда позже scheduler выбирает node для Pod-а, он учитывает CPU/memory/affinity/taints — может попасть в другую AZ, чем EBS volume. EBS — zonal storage: AWS не позволяет attach volume к EC2 instance в другой AZ. Kubelet получает InvalidVolume.ZoneMismatch, рапортует FailedAttachVolume / Multi-Attach error, Pod в ContainerCreating. Это особенно часто проявляется при scale up (новые Pods попадают на новые nodes, autoscaler может выбрать любую AZ). Решение — volumeBindingMode: WaitForFirstConsumer: provisioner ждёт scheduling Pod-а, затем создаёт PV в той же AZ. Это обязательно для multi-AZ кластеров с zonal storage.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m07-03-q2",
+      "type": "multiple-choice",
+      "question": "В чём разница между PVC с storageClassName: \"\" (пустая строка) и PVC БЕЗ поля storageClassName?",
+      "options": [
+        { "id": "a", "text": "Никакой — оба означают 'использовать default SC'" },
+        { "id": "b", "text": "Никакой — оба означают 'не использовать SC, искать только static PV'" },
+        { "id": "c", "text": "storageClassName: \"\" — явно отключает SC, PVC ищет только статически провижионированный PV без SC; отсутствие поля — берётся default SC из кластера (если такой объявлен)" },
+        { "id": "d", "text": "Первый вариант — invalid YAML, второй работает" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Это тонкая разница, которая ловит многих. storageClassName: \"\" (явная пустая строка) — это explicit no SC: PVC ищет matching PV без StorageClass (statically provisioned, без поля spec.storageClassName или с пустым). Это паттерн для использования preconfigured static PV. Отсутствие поля storageClassName — fallback на default SC: K8s ищет SC с annotation storageclass.kubernetes.io/is-default-class: 'true' и использует его provisioner для dynamic provisioning. Если default SC не настроен — PVC остаётся в Pending. Практический эффект: написать ИЛИ storageClassName: \"\" (когда хотите static), ИЛИ опустить поле полностью (когда хотите dynamic через default). Если есть default SC и вы НЕ хотите его использовать (например, кастомный manual provisioning) — обязательно явно storageClassName: \"\".",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-03-q3",
+      "type": "multiple-choice",
+      "question": "В кластере хочется иметь дополнительный StorageClass 'fast-ssd' как default вместо текущего 'standard'. Какова правильная последовательность действий?",
+      "options": [
+        { "id": "a", "text": "Просто добавить annotation default-class: true к fast-ssd; K8s автоматически снимет с предыдущего" },
+        { "id": "b", "text": "Сначала снять default с standard (patch annotation в false), затем поставить default на fast-ssd; иметь два default SC недетерминированно — K8s выберет более новый по creationTimestamp" },
+        { "id": "c", "text": "Удалить standard SC, потом создать fast-ssd как default" },
+        { "id": "d", "text": "Изменить config kube-controller-manager и рестартовать control plane" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В K8s допустимо несколько SC, но только один должен быть default. Если по ошибке отметить два SC как default (annotation storageclass.kubernetes.io/is-default-class: true), K8s НЕ выбросит ошибку — но PVC без явного storageClassName попадёт на тот SC, который был создан позже (по metadata.creationTimestamp). Это недетерминированное поведение приводит к багам, которые трудно отлаживать (особенно в кластере с долгой историей). Правильная последовательность: kubectl patch sc standard -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"false\"}}}'; затем kubectl patch sc fast-ssd -p '{\"metadata\":{\"annotations\":{\"storageclass.kubernetes.io/is-default-class\":\"true\"}}}'. Проверить kubectl get sc — должен быть только один с (default) меткой. Существующие PVC, привязанные к standard, не затрагиваются — изменение default влияет только на новые PVC без явного storageClassName.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m07-03-q4",
+      "type": "true-false",
+      "question": "Изменение параметров StorageClass через kubectl edit (например, изменение type с gp2 на gp3) применится ко всем существующим PV, созданным через этот SC.",
+      "correctAnswer": false,
+      "explanation": "Изменения SC применяются ТОЛЬКО к новым PV, создаваемым после изменения. Существующие PV — это уже отдельные ресурсы в etcd, у них зафиксированы все параметры на момент provisioning. Если SC параметры изменились с gp2 на gp3, существующие EBS volumes остаются gp2 — пока кто-то их вручную не модифицирует. Это by design: storage backend изменения должны быть managed явно (миграция данных, downtime, биллинг), а не как побочный эффект кучи PV. Если нужно мигрировать существующие volumes на новый тип, варианты: (1) создать snapshot существующего PV и восстановить в новый PVC с новым SC; (2) сделать application-level migration (новый Deployment с новым SC, копирование данных); (3) использовать backend-specific tools (например, aws ec2 modify-volume для перехода gp2→gp3 без перезапуска). Изменения allowVolumeExpansion или reclaimPolicy в SC тоже не модифицируют существующие PV.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m07-03-q5",
+      "type": "multiple-choice",
+      "question": "Зачем для local PV (storage на конкретной node) использовать provisioner: kubernetes.io/no-provisioner?",
+      "options": [
+        { "id": "a", "text": "Это deprecated синтаксис для обратной совместимости" },
+        { "id": "b", "text": "Это sentinel-значение: говорит K8s не пытаться dynamic provisioning через CSI; PV создаются вручную (статически) с nodeAffinity на конкретную node; SC всё ещё нужен для volumeBindingMode: WaitForFirstConsumer, чтобы scheduler учитывал расположение PV на node" },
+        { "id": "c", "text": "Это специальный driver для local storage" },
+        { "id": "d", "text": "Это сокращение для kubernetes.io/local-ssd" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kubernetes.io/no-provisioner — это sentinel значение, означающее 'не пытайся dynamic provisioning'. Local PV (на физическом диске конкретной node) не имеют generic dynamic provisioning: storage привязан к hardware конкретного сервера, его нельзя 'создать' через API. Admin вручную создаёт PV с spec.local.path: /mnt/disks/ssd и spec.nodeAffinity: { ... values: [node-1] }. Но SC всё равно нужен — в основном для одного критичного параметра: volumeBindingMode: WaitForFirstConsumer. Без него scheduler не учтёт, что PV привязан к node-1 и может зашедулить Pod на node-2 — там mount provider не сможет найти PV, и Pod застрянет. С WaitForFirstConsumer scheduler сначала смотрит на доступные PV в SC и nodeAffinity, и шедулит Pod на подходящую node. Использование local PV типично для high-performance БД на bare metal или ephemeral local SSD на cloud instances. Note: есть также CSI driver Local Path Provisioner (Rancher), который автоматизирует это для dev-кластеров.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "08-services-networking/04-endpoints-endpointslices",
+  "moduleId": "08-services-networking",
+  "_meta": {
+    "idPrefix": "k8s-m08-04",
+    "description": "Use IDs: k8s-m08-04-q1, k8s-m08-04-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m08-04-q1",
+      "type": "multiple-choice",
+      "question": "Почему EndpointSlices (discovery.k8s.io/v1) лучше масштабируются, чем старый Endpoints API?",
+      "options": [
+        { "id": "a", "text": "EndpointSlices хранят данные в etcd компактнее, в бинарном формате" },
+        { "id": "b", "text": "EndpointSlices разбивают endpoints на слайсы по 100 в каждом. При изменении одного endpoint обновляется только один slice — резкое снижение watch-traffic и нагрузки на etcd при большом числе endpoints" },
+        { "id": "c", "text": "EndpointSlices работают через WebSockets вместо HTTP/2" },
+        { "id": "d", "text": "EndpointSlices не хранятся в etcd — они в памяти controller-а" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Старый Endpoints — один объект на Service со списком всех endpoints. При изменении одного endpoint (Pod restart, новый Pod становится Ready) — весь объект перезаписывается в etcd, и все watch-наблюдатели (kube-proxy на каждой ноде) получают полный список. На больших Services (1000+ endpoints, 100+ нод) это даёт burst трафика и CPU. EndpointSlices разбивают endpoints на слайсы (default 100 в slice). При изменении endpoint, лежащего в slice X, обновляется только slice X — остальные slices не трогаются. Watch-traffic снижается на порядок. Плюс был лимит в Endpoints: 1000 endpoints на объект (лишние обрезались) — EndpointSlices этот лимит снимают.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-04-q2",
+      "type": "multiple-choice",
+      "question": "В /etc/resolv.conf Pod-а написано `options ndots:5`. Что это значит и какие последствия?",
+      "options": [
+        { "id": "a", "text": "Если в имени меньше 5 точек — резолвер сначала пробует имя с каждым search domain (default.svc.cluster.local, svc.cluster.local, cluster.local), и только если все не нашли — пробует как absolute. Внешние домены типа api.github.com (2 точки) генерируют 3-4 лишних DNS запроса" },
+        { "id": "b", "text": "Резолвер кеширует 5 ответов" },
+        { "id": "c", "text": "Максимум 5 nameservers" },
+        { "id": "d", "text": "Timeout в 5 секунд на каждый DNS запрос" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "**ndots:N** определяет порог: если в имени меньше N точек, резолвер сначала пробует имя с каждым search domain, а только потом как absolute FQDN. Для K8s ndots=5 default. Внутри кластера: `web` (0 точек) → `web.default.svc.cluster.local`, и обычно сразу находит — отлично. Но для external: `api.github.com` (2 точки, меньше 5) → пробует `api.github.com.default.svc.cluster.local`, `api.github.com.svc.cluster.local`, `api.github.com.cluster.local`, и только потом настоящий `api.github.com.` — это 3 лишних DNS-запроса на каждый external хост. На high-throughput Pod-ах это даёт заметный CPU на CoreDNS и latency. Workaround: использовать FQDN с trailing dot (`api.github.com.`), или менять ndots, или кешировать в приложении.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-04-q3",
+      "type": "true-false",
+      "question": "Headless Service (clusterIP: None) и обычный ClusterIP Service возвращают одинаковые DNS-записи: одну A-запись с виртуальным IP.",
+      "correctAnswer": false,
+      "explanation": "Они принципиально разные. Обычный ClusterIP Service: CoreDNS возвращает ОДНУ A-запись с ClusterIP (виртуальным IP Service-а). Headless Service (clusterIP: None): нет виртуального IP, поэтому CoreDNS возвращает МНОЖЕСТВО A-записей — по одной на каждый Pod IP, который входит в endpoints. Клиент получает все backends и решает сам, к какому идти. Это критично для StatefulSet (имена `<pod-name>.<service-name>` для каждого pod), gRPC client-side LB, и других случаев когда нужны прямые Pod IPs.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-04-q4",
+      "type": "multiple-choice",
+      "question": "Какое поле EndpointSlice используется для topology-aware routing (GA в v1.27)?",
+      "options": [
+        { "id": "a", "text": "endpoints[].nodeName — имя ноды, kube-proxy предпочитает локальные" },
+        { "id": "b", "text": "endpoints[].zone и hints.forZones — указывает AZ Pod-а и в какие зоны его рекомендовано отправлять трафик. kube-proxy на ноде фильтрует endpoints, у которых forZones содержит local зону" },
+        { "id": "c", "text": "endpoints[].conditions.ready — только Ready endpoints получают трафик" },
+        { "id": "d", "text": "Topology routing не использует EndpointSlice — он реализован в Ingress controller" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "В EndpointSlice есть `endpoints[].zone` (label topology.kubernetes.io/zone Pod-а) и `endpoints[].hints.forZones` (список зон, куда controller рекомендует отправлять трафик с данного endpoint). Когда на Service установлена аннотация `service.kubernetes.io/topology-mode: Auto`, EndpointSlice controller рассчитывает hints на основании текущего распределения endpoints по зонам. kube-proxy на ноде в зоне `us-east-1a` фильтрует endpoints — берёт только те, у которых `forZones` содержит `us-east-1a`. Это снижает cross-AZ трафик (платный у cloud-провайдеров). Hints — heuristic, не жёсткое: если endpoints в локальной зоне мало, controller расширит hints на другие.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-04-q5",
+      "type": "multiple-choice",
+      "question": "Pod в StatefulSet `db-0` с headless service `db`. Какое DNS-имя позволит обращаться непосредственно к этому Pod (а не к любому из replicas)?",
+      "options": [
+        { "id": "a", "text": "db.default.svc.cluster.local (потом сетевая магия выберет db-0)" },
+        { "id": "b", "text": "db-0.db.default.svc.cluster.local" },
+        { "id": "c", "text": "db-0.default.pod.cluster.local" },
+        { "id": "d", "text": "StatefulSet Pods не имеют индивидуальных DNS имён" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Headless service в комбинации с StatefulSet даёт каждому Pod уникальное DNS-имя формата `<pod-name>.<service-name>.<namespace>.svc.cluster.local`. Для StatefulSet `db` с 3 replicas — это `db-0.db.default.svc.cluster.local`, `db-1.db...`, `db-2.db...`. Это используется когда нужно обращаться к конкретному Pod — например, primary в Postgres-кластере (`db-0`), а replicas (`db-1`, `db-2`) — read-only. Имя НЕ зависит от Pod IP — StatefulSet хранит identity, при пересоздании Pod получит то же имя. CoreDNS обновит A-record на новый IP, но имя то же. Это и есть ключевое преимущество StatefulSet — stable network identity для каждого Pod.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

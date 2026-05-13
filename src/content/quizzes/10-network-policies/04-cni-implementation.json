@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "10-network-policies/04-cni-implementation",
+  "moduleId": "10-network-policies",
+  "_meta": {
+    "idPrefix": "k8s-m10-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m10-04-q1",
+      "type": "multiple-choice",
+      "question": "Чем eBPF dataplane Cilium принципиально отличается от iptables dataplane Calico?",
+      "options": [
+        {
+          "id": "a",
+          "text": "eBPF работает только на L7, iptables — на L3/L4."
+        },
+        {
+          "id": "b",
+          "text": "iptables генерирует линейные правила в filter table (проверка O(n)), eBPF прикрепляет программы к TC hook veth с хэш-картами для identity lookup (O(1)). eBPF также поддерживает L7 через Envoy redirect."
+        },
+        {
+          "id": "c",
+          "text": "Никакой разницы — это синонимы."
+        },
+        {
+          "id": "d",
+          "text": "eBPF работает только в namespace kube-system."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "iptables — последовательная проверка правил в chain, производительность падает с количеством policies. eBPF использует hash maps в ядре, поэтому lookup стабилен независимо от размера набора правил. Cilium также может встраивать Envoy для L7 (HTTP method, path, gRPC).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-04-q2",
+      "type": "multiple-choice",
+      "question": "Pods на одном node продолжают общаться, несмотря на applied NetworkPolicy в Calico iptables режиме. Возможная причина?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Calico не поддерживает Pod-Pod трафик на одном node."
+        },
+        {
+          "id": "b",
+          "text": "Не загружен модуль br_netfilter или не выставлен sysctl net.bridge.bridge-nf-call-iptables=1. Без них bridge не отправляет inter-pod трафик через FORWARD chain — iptables правила Calico не видят пакет."
+        },
+        {
+          "id": "c",
+          "text": "Это by design — policy работает только cross-node."
+        },
+        {
+          "id": "d",
+          "text": "Нужно перезапустить calico-node на каждом узле."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Linux bridge без br_netfilter обходит iptables hooks для intra-bridge трафика. Это subtle bug в нестандартных setups. kubeadm и managed K8s выставляют sysctl при инсталляции, но ручные кластеры могут забыть. Cilium eBPF не страдает — программы прикреплены прямо к TC veth.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-04-q3",
+      "type": "true-false",
+      "question": "Стандартный K8s NetworkPolicy умеет фильтровать HTTP по методу (GET vs POST) и path.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Стандартный NetworkPolicy — это L3/L4 (IP + port + protocol). HTTP method, path, headers — L7, в payload пакета, K8s API про них не знает. Для L7 нужны CiliumNetworkPolicy, Istio AuthorizationPolicy или другие service mesh policies через CRDs.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-04-q4",
+      "type": "multiple-choice",
+      "question": "Pod делает curl ClusterIP:80 Service. egress NetworkPolicy с ipBlock matches на какой IP?",
+      "options": [
+        {
+          "id": "a",
+          "text": "На ClusterIP Service."
+        },
+        {
+          "id": "b",
+          "text": "На IP бэкенд-Pod, потому что kube-proxy подменяет ClusterIP на PodIP через DNAT раньше, чем пакет видит policy enforcement."
+        },
+        {
+          "id": "c",
+          "text": "На IP узла, где Pod."
+        },
+        {
+          "id": "d",
+          "text": "На External IP cluster."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "kube-proxy (iptables или IPVS) делает DNAT ClusterIP → PodIP до того, как пакет проходит filter table с policy. Поэтому egress ipBlock срабатывает на PodIP backend, не на ClusterIP. Это часто удивляет — рекомендуется использовать podSelector/namespaceSelector для intra-cluster трафика, ipBlock — для external.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-04-q5",
+      "type": "multiple-choice",
+      "question": "Какие из CNI стандартно поддерживают NetworkPolicy enforcement?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Flannel в vanilla режиме и default Linux bridge."
+        },
+        {
+          "id": "b",
+          "text": "Calico, Cilium, Antrea, Weave Net (с историческими ограничениями)."
+        },
+        {
+          "id": "c",
+          "text": "Любой CNI — это требование Kubernetes."
+        },
+        {
+          "id": "d",
+          "text": "Только Cilium, остальные требуют отдельной установки."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "NetworkPolicy enforcement реализуется CNI plugin'ом. Calico (iptables/eBPF), Cilium (eBPF), Antrea (OVS flows), Weave (iptables) — поддерживают. Flannel в vanilla режиме и default bridge — нет, в production часто используется Canal (Flannel + Calico для policy).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

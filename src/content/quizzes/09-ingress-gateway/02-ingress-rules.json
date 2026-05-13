@@ -1,0 +1,157 @@
+{
+  "lessonSlug": "09-ingress-gateway/02-ingress-rules",
+  "moduleId": "09-ingress-gateway",
+  "_meta": {
+    "idPrefix": "k8s-m09-02"
+  },
+  "questions": [
+    {
+      "id": "k8s-m09-02-q1",
+      "type": "multiple-choice",
+      "question": "Ingress определяет path `/api` с `pathType: Prefix`. Какие запросы будут смаршрутизированы в backend этого правила?",
+      "options": [
+        {
+          "id": "a",
+          "text": "`/api`, `/api/`, `/api/v1`, `/api/v1/users`, `/apifoo`, `/api?x=1` — всё, что начинается с /api."
+        },
+        {
+          "id": "b",
+          "text": "`/api`, `/api/`, `/api/v1`, `/api/v1/users`, `/api?x=1` — но НЕ `/apifoo`, потому что Prefix матчит по segments, разделённым /."
+        },
+        {
+          "id": "c",
+          "text": "Только `/api` и `/api/` — Prefix не идёт глубже одного segment."
+        },
+        {
+          "id": "d",
+          "text": "Только `/api` — Prefix требует точного совпадения первого segment."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Prefix матчинг по спецификации Kubernetes работает по path segments, разделённым /. Эквивалентно regex `^/api($|/.*)`. Поэтому `/api`, `/api/`, `/api/v1`, `/api/v1/users` подойдут. `/apifoo` — другой path segment, НЕ подойдёт. Query string (`?x=1`) игнорируется при матчинге — она не часть path. Это самый частый источник багов: разработчики думают, что Prefix `/api` защищает endpoint, а на самом деле `/apipublic` или `/apiprod` могут случайно пройти, если бы Prefix работал как regex.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-02-q2",
+      "type": "multiple-choice",
+      "question": "Ingress имеет три path под одним host: `/`, `/api`, `/api/v2` (все Prefix). Куда пойдёт запрос с path `/api/v2/orders`?",
+      "options": [
+        {
+          "id": "a",
+          "text": "В backend для `/` — он определён первым."
+        },
+        {
+          "id": "b",
+          "text": "В backend для `/api/v2` — controller выбирает самый длинный matching prefix (longest-match wins)."
+        },
+        {
+          "id": "c",
+          "text": "В backend для `/api` — он более 'специфичный', чем `/api/v2`."
+        },
+        {
+          "id": "d",
+          "text": "Controller вернёт 404, потому что несколько правил совпадают одновременно (ambiguous match)."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Алгоритм longest-match — стандартное поведение Ingress. Все три prefix матчат `/api/v2/orders`, но controller выбирает самый длинный (`/api/v2`). Это даёт предсказуемый порядок: более специфичные пути перекрывают более общие. Порядок объявления в YAML не имеет значения. Exact pathType имеет приоритет над Prefix той же длины.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-02-q3",
+      "type": "multiple-choice",
+      "question": "В TLS секции Ingress указан `secretName: app-tls`. Какой тип должен быть у этого Secret и в каком namespace он должен находиться?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Тип Opaque, в любом namespace."
+        },
+        {
+          "id": "b",
+          "text": "Тип kubernetes.io/tls с ключами `tls.crt` и `tls.key`, в том же namespace что и Ingress."
+        },
+        {
+          "id": "c",
+          "text": "Тип kubernetes.io/dockerconfigjson, в namespace ingress-controller-а."
+        },
+        {
+          "id": "d",
+          "text": "Тип BootstrapToken, в namespace kube-system."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "TLS Secret для Ingress должен быть строго типа `kubernetes.io/tls` — это специальный тип с проверкой наличия именно `tls.crt` (полная цепочка certificate в PEM) и `tls.key` (private key). Создаётся через `kubectl create secret tls <name> --cert=... --key=...`. Должен быть в том же namespace, что Ingress — cross-NS ссылки на TLS Secret НЕ поддерживаются. Это одно из ограничений, которое решено в Gateway API через ReferenceGrant.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-02-q4",
+      "type": "true-false",
+      "question": "Annotations `nginx.ingress.kubernetes.io/rewrite-target` будут работать одинаково на ingress-nginx и Traefik, потому что Ingress — стандартный Kubernetes API.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Annotations Ingress — это vendor-specific extension точка. Каждый controller имеет свой prefix annotations (nginx.ingress.kubernetes.io/, traefik.ingress.kubernetes.io/, alb.ingress.kubernetes.io/) и свою семантику. `rewrite-target` ingress-nginx работает только в ingress-nginx. На Traefik для аналогичной задачи нужен совсем другой механизм (Middleware ReplacePathRegex). Это главный pain point Ingress и одна из мотиваций для Gateway API, где filters стандартизированы.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m09-02-q5",
+      "type": "multiple-choice",
+      "question": "На CKAD нужно создать Ingress класс nginx, маршрут /api Prefix → service api:80 и /web Prefix → service web:80. Какая самая быстрая imperative команда?",
+      "options": [
+        {
+          "id": "a",
+          "text": "`kubectl create ingress web --class=nginx --rule='/api*=api:80' --rule='/web*=web:80'`"
+        },
+        {
+          "id": "b",
+          "text": "`kubectl create ingress web --rule='/api=api:80' --rule='/web=web:80'`"
+        },
+        {
+          "id": "c",
+          "text": "`kubectl run ingress web --class=nginx --rules='/api,/web'`"
+        },
+        {
+          "id": "d",
+          "text": "`kubectl expose ingress --class=nginx --paths='/api,/web' --services='api,web'`"
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "`kubectl create ingress` с флагом `--rule` — стандартный imperative способ создания Ingress с v1.19. Звёздочка `*` в конце path означает Prefix; без неё — Exact. `--class=nginx` устанавливает spec.ingressClassName. Полезно на экзамене, когда время критично — быстрее, чем писать YAML с нуля. Дополнительно можно добавить `--annotation key=value` для annotations.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m09-02-q6",
+      "type": "multiple-choice",
+      "question": "Ingress объявляет `defaultBackend.service.name: error-page`. Что произойдёт с запросом, у которого Host не матчит ни одно правило в rules[]?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Запрос отклоняется с 404, defaultBackend используется только при ошибках в rules."
+        },
+        {
+          "id": "b",
+          "text": "Запрос идёт в defaultBackend service (error-page), там обрабатывается как fallback."
+        },
+        {
+          "id": "c",
+          "text": "Запрос reroute-ится на cluster admin email через alerting controller."
+        },
+        {
+          "id": "d",
+          "text": "Запрос идёт в первый rule по умолчанию."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "`defaultBackend` — catch-all backend для запросов, не подпадающих ни под одно rule (по host или по path). Если defaultBackend не задан и запрос не матчится — controller вернёт 404. Типичное применение: красивые error-pages, fallback на статический сайт, простой 'service not found' Service.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

@@ -1,0 +1,252 @@
+{
+  "moduleId": "12-probes",
+  "_meta": {
+    "idPrefix": "k8s-m12-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m12-exam-q1",
+      "type": "multiple-choice",
+      "question": "Контейнер работает. livenessProbe PASS, но readinessProbe FAIL последние 30 секунд. Что показывает kubectl get pod и что с трафиком?",
+      "options": [
+        {
+          "id": "a",
+          "text": "READY 1/1, трафик идёт."
+        },
+        {
+          "id": "b",
+          "text": "READY 0/1, контейнер Running, но Pod IP убран из Endpoints всех Services — Service-трафик не приходит. Контейнер не рестартуется (liveness PASS)."
+        },
+        {
+          "id": "c",
+          "text": "READY 0/0, контейнер убит."
+        },
+        {
+          "id": "d",
+          "text": "Pod удалён."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это и есть основной use case readiness: temporary unavailability. Контейнер живёт (kubelet не убивает — liveness PASS), но трафик не приходит (Endpoint controller вырезал PodIP). Когда readiness вернёт PASS — Pod снова в Endpoints, без рестарта.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q2",
+      "type": "multiple-choice",
+      "question": "Java app со Spring Boot стартует 60-90 секунд. Какая комбинация probes правильная?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только livenessProbe с initialDelaySeconds: 120."
+        },
+        {
+          "id": "b",
+          "text": "startupProbe с failureThreshold: 12 (× 10s = 2 минуты) + livenessProbe без initialDelaySeconds (failureThreshold: 3, periodSeconds: 10) + readinessProbe (failureThreshold: 3, periodSeconds: 5)."
+        },
+        {
+          "id": "c",
+          "text": "Только readinessProbe."
+        },
+        {
+          "id": "d",
+          "text": "Никаких probes — Java сама разберётся."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "startupProbe защищает startup-фазу (до 2 мин). После первого PASS startup отключается, liveness агрессивно ловит реальное зависание (30s до restart). readiness рулит трафиком независимо. Это канонический паттерн для slow-starting apps.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q3",
+      "type": "true-false",
+      "question": "Если в exec probe написано command: 'sh -c cat /tmp/healthy' (одной строкой, не массивом), kubelet выполнит shell с командой.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "command обязан быть array. Либо API server отвергнет манифест (validation), либо передаст как имя файла → not found → probe всегда fail. Правильно: command: ['sh', '-c', 'cat /tmp/healthy'] — три отдельных элемента.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-exam-q4",
+      "type": "multiple-choice",
+      "question": "Default values livenessProbe: initialDelaySeconds: 0, periodSeconds: 10, failureThreshold: 3, timeoutSeconds: 1. App под нагрузкой иногда отвечает за 1.2 секунды. Симптомы?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Probes работают нормально."
+        },
+        {
+          "id": "b",
+          "text": "Каждый медленный response → timeout → failure counter. После трёх timeout-ов подряд kubelet kill контейнер, при том что app здорово, просто временно медленный."
+        },
+        {
+          "id": "c",
+          "text": "kubelet автоматически увеличит timeout."
+        },
+        {
+          "id": "d",
+          "text": "Timeout не влияет на probe result."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Default timeoutSeconds: 1 — слишком агрессивно для loaded apps. GC pauses, event loop blocking, IO wait легко превышают 1 секунду. Решение: timeoutSeconds: 3-5 + tuning JVM/Node.js + light-weight probe endpoint.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q5",
+      "type": "multiple-choice",
+      "question": "Probe endpoint /health делает запрос в БД. Через 10 минут после деплоя начинаются restart loops. Самая вероятная причина?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Память закончилась."
+        },
+        {
+          "id": "b",
+          "text": "БД деградировала / медленнее обычного → probe timeout-ятся (timeoutSeconds: 1) → false-positive failures → restart → новые pods с холодными pools → ещё больше нагрузка на БД → cascade. Heavy probe = self-DDoS."
+        },
+        {
+          "id": "c",
+          "text": "kubelet нашёл новую версию image."
+        },
+        {
+          "id": "d",
+          "text": "Service автоматически вырезал Pods."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Heavy probes — анти-паттерн. Probe должен быть in-process. Endpoint /healthz просто возвращает 200 (или проверяет in-memory shutdown flag). Зависимости — readiness, с пониманием cascading risk.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q6",
+      "type": "multiple-choice",
+      "question": "gRPC сервис на Kubernetes v1.28. Какой handler для probe правильнее?",
+      "options": [
+        {
+          "id": "a",
+          "text": "tcpSocket на gRPC порт — gRPC использует TCP."
+        },
+        {
+          "id": "b",
+          "text": "grpc handler (GA с v1.27). Требует, чтобы app implement grpc.health.v1.Health/Check — стандартный gRPC Health Checking Protocol. kubelet сам говорит gRPC, бинари в image не нужны."
+        },
+        {
+          "id": "c",
+          "text": "httpGet на gRPC порт."
+        },
+        {
+          "id": "d",
+          "text": "Только exec с custom скриптом."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "v1.27+ — native grpc handler. App должен зарегистрировать health.v1.Health сервис (стандартные библиотеки во всех языках имеют готовую реализацию). tcpSocket — false-positive prone (открытый порт ≠ gRPC работает). httpGet — не подходит для gRPC.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q7",
+      "type": "true-false",
+      "question": "В одном probe можно установить successThreshold: 3 для всех трёх типов (liveness, readiness, startup).",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Только readinessProbe принимает successThreshold > 1 (anti-flapping). Для liveness и startup API server обязывает successThreshold: 1. Логика: для управления lifecycle (kill / restart) требовать многократного подтверждения 'живой' не имеет смысла.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m12-exam-q8",
+      "type": "multiple-choice",
+      "question": "Production app: один /health endpoint для liveness и readiness. БД отвалилась. Какой эффект и как исправить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Всё работает корректно."
+        },
+        {
+          "id": "b",
+          "text": "Эффект: оба probes fail одновременно → Pod снят из Endpoints (хорошо) + контейнер рестартуется (плохо, БД восстановится сама). Restart loop пока БД down. Fix: split endpoints — /healthz (только процесс жив) → liveness, /ready (с deps) → readiness."
+        },
+        {
+          "id": "c",
+          "text": "Нужно kubectl rollout restart."
+        },
+        {
+          "id": "d",
+          "text": "Нужно удалить readinessProbe."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Самый частый production-баг с probes. Split endpoints — must-have для любого сервиса с external dependencies. /healthz reflects 'процесс жив, рестарт нужен только при настоящем зависании', /ready reflects 'готов обслуживать прямо сейчас'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q9",
+      "type": "multiple-choice",
+      "question": "PostgreSQL probe: exec command: ['pg_isready', '-U', '$POSTGRES_USER']. Будет ли работать ENV substitution?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Да, kubelet делает ENV substitution."
+        },
+        {
+          "id": "b",
+          "text": "Нет. Каждый элемент array передаётся как argv напрямую процессу. ENV substitution делает shell, не kubelet. Передастся литерально '$POSTGRES_USER'. Нужно обернуть: command: ['sh', '-c', 'pg_isready -U \"$POSTGRES_USER\"']."
+        },
+        {
+          "id": "c",
+          "text": "ENV substitution работает только для httpGet probes."
+        },
+        {
+          "id": "d",
+          "text": "Substitution делает Pod admission controller."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Та же ошибка, что с pipes / redirects: они требуют shell. Без 'sh -c' каждый элемент передаётся напрямую. Очень типовая ошибка в database probes, где нужны ENV credentials.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m12-exam-q10",
+      "type": "multiple-choice",
+      "question": "CKAD задание: Deployment 'api' без probes. Image слушает HTTP на 8080. Endpoint /health возвращает 200 если БД готова, 503 если нет. Добавить readiness probe, чтобы Pod вырезался из трафика при недоступной БД, но НЕ рестартовался.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Добавить и livenessProbe, и readinessProbe на /health."
+        },
+        {
+          "id": "b",
+          "text": "Добавить ТОЛЬКО readinessProbe на /health, port 8080. Поскольку endpoint проверяет БД и при FAIL мы не хотим рестартовать — liveness не нужен (либо liveness на отдельный /healthz без БД, но в задании про это не сказано)."
+        },
+        {
+          "id": "c",
+          "text": "Добавить livenessProbe с большим failureThreshold."
+        },
+        {
+          "id": "d",
+          "text": "Использовать tcpSocket probe."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Точное соответствие задаче: readiness probe на /health → при БД down Pod вырезается из Endpoints (трафик уходит), но контейнер живёт, ждёт восстановления БД. Liveness здесь — анти-паттерн (рестарт не лечит external БД).",
+      "bloomLevel": "applied"
+    }
+  ]
+}

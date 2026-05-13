@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "19-production-patterns/01-12-factor-on-k8s",
+  "moduleId": "19-production-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m19-01",
+    "description": "Use IDs: k8s-m19-01-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m19-01-q1",
+      "type": "multiple-choice",
+      "question": "Команда написала Dockerfile: FROM python:latest. Какой фактор 12-factor нарушен и как починить?",
+      "options": [
+        { "id": "a", "text": "Фактор VI (Processes) — нужен StatefulSet" },
+        { "id": "b", "text": "Фактор II (Dependencies — explicit declare and isolate). FROM python:latest не воспроизводимый — сегодня это 3.13, завтра 3.14, build тот же image даёт разный результат. Зависимости НЕ pin'ed явно. Fix: pin до minor: FROM python:3.13-slim. Ещё лучше — digest: FROM python@sha256:abc123... — точный snapshot, защищён даже от перезаписи тега в registry" },
+        { "id": "c", "text": "Фактор XI (Logs) — Python не пишет в stdout" },
+        { "id": "d", "text": "Фактор III (Config) — нужен ConfigMap" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Factor II (Dependencies) требует explicit и isolated dependencies. FROM python:latest — это implicit зависимость, разрешаемая в runtime от registry, и не воспроизводимая. Pinning levels: latest (anti-pattern) → 3 (major, может скакнуть minor) → 3.13 (minor, защищает) → 3.13-slim (variant fixed) → python@sha256:... (immutable digest, самое строгое). В production: digest pinning для прод, minor для dev. Аналогично — requirements.txt должен быть locked: pip-tools, poetry.lock. Цель — два разных build из одного Dockerfile дают идентичный output bytewise.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m19-01-q2",
+      "type": "multiple-choice",
+      "question": "Приложение хранит uploaded files в /var/lib/app/uploads/ внутри контейнера. Replicas=3. Какие 12-factor факторы нарушены и как починить?",
+      "options": [
+        { "id": "a", "text": "Только I (Codebase)" },
+        { "id": "b", "text": "Нарушены VI (Processes — stateless, share-nothing) и IX (Disposability). Files сохраняются в контейнерную filesystem — при удалении Pod (rollout, eviction, OOM) данные исчезают. При replicas=3 каждый Pod видит свои файлы, не общие. Fix: (1) Object storage — S3/GCS/MinIO через S3 API, файлы в bucket, доступны всем replicas. Cloud-native подход. (2) ReadWriteMany PV (NFS, CephFS) — все Pods mount общий volume. Работает, дороже. (3) Если разные данные per Pod (cache) — StatefulSet с volumeClaimTemplates. Anti-fix: emptyDir (теряется), hostPath (привязка к ноде)" },
+        { "id": "c", "text": "Только XI (Logs) — файлы это логи" },
+        { "id": "d", "text": "Только X (Dev/prod parity)" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Локальное хранение state в контейнере — классический анти-12-factor паттерн. Factor VI: процессы должны быть stateless, share-nothing — любая replica взаимозаменяема. Factor IX: disposability — Pod должен быть disposable, любые данные в нём считаются эфемерными. Production-grade решение для user uploads — это объектное хранилище (S3-compatible). Это decouple state от compute — Pods могут scale/restart/move без потери данных. Если нужен block storage — StatefulSet с PVC per replica, но это для специфичных случаев (DB, message brokers).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-01-q3",
+      "type": "true-false",
+      "question": "12-factor требует, чтобы dev и prod использовали РАЗНЫЕ Docker images, чтобы каждое окружение было оптимально настроено.",
+      "correctAnswer": false,
+      "explanation": "Прямо противоположно. Factor X (Dev/prod parity) требует МИНИМАЛЬНЫХ расхождений. Production-best practice — ОДИН и тот же image в dev/staging/prod. Разница окружений — только в config (ConfigMap/Secret через Kustomize overlays или Helm values). Это гарантирует: (1) Bugs зависящие от среды (library version mismatch) не появляются впервые в prod. (2) Build/release artifact один — voos деплоить можно. (3) Local development с docker-compose использует тот же image что и prod. Анти-pattern — отдельные Dockerfile.dev и Dockerfile.prod. Если действительно нужны разные образы (debug-tools для dev), лучше multi-stage build с одним baseом и target FOR dev.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m19-01-q4",
+      "type": "multiple-choice",
+      "question": "Кто-то предлагает деплоить DB migrations через 'kubectl exec deployment/web -- python manage.py migrate' прямо в running production Pod. Что не так с 12-factor подходом?",
+      "options": [
+        { "id": "a", "text": "Это правильный подход, factor XII именно об этом" },
+        { "id": "b", "text": "Нарушены factors V (Build/release/run strict separation) и XII (Admin processes as one-off). kubectl exec мутирует RUNNING container — нарушает immutability run stage. Если миграция failed в середине — состояние неопределённое, Pod может рестартануть и часть миграции потеряется. Правильно: kind: Job с тем же image (factor XII — admin process из той же codebase), command: python manage.py migrate, restartPolicy: OnFailure. Job — separate one-off process, идемпотентный, observable, может быть в CI/CD pipeline" },
+        { "id": "c", "text": "Это слишком безопасно" },
+        { "id": "d", "text": "Лучше делать прямо через psql" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Factor V — build/release/run должны быть строго separated. Run — immutable: запущенный контейнер не должен мутировать через manual interventions. kubectl exec для миграций — это mutation run stage, breaking factor V. Factor XII — admin/management tasks (migrations, REPL, cleanup) должны быть one-off processes, из той же codebase. K8s primitive — Job (одноразовый) или CronJob (по расписанию). Job использует тот же image (это важно — миграции не отдельный repo!), запускается до или после deployment в CI/CD. Преимущества: воспроизводимо, observable (Job logs, status), idempotent retries (OnFailure), GitOps-friendly. kubectl exec — только для ad-hoc debug в emergency.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m19-01-q5",
+      "type": "multiple-choice",
+      "question": "Какой K8s primitive лучше всего соответствует factor IV (Backing services treated as attached resources)?",
+      "options": [
+        { "id": "a", "text": "ConfigMap для каждого backing service" },
+        { "id": "b", "text": "Service object. ClusterIP Service — DNS name внутри кластера для in-cluster backing services (postgres.default.svc.cluster.local). Service type ExternalName — CNAME для external resources (postgres-rds.example.com). Приложение читает DATABASE_HOST из env, не знает локальная это БД или managed cloud. Замена in-cluster ↔ managed — изменение Service, без изменения app кода. Это и есть 'attached resource' — подключение по URL, swappable" },
+        { "id": "c", "text": "Pod с initContainer" },
+        { "id": "d", "text": "PersistentVolume" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Factor IV: backing services (DB, queue, cache) — это attached resources, swappable без изменения кода. K8s Service отлично реализует эту абстракцию: (1) ClusterIP Service для in-cluster — selector на Pods, DNS resolved kube-dns/CoreDNS. (2) ExternalName Service — CNAME на внешний DNS (например AWS RDS endpoint). Поведение для приложения одинаково: connect к 'postgres' (Service name). DATABASE_HOST=postgres в ConfigMap. Хочешь mig из in-cluster Postgres в managed RDS — поменял Service definition, переразвернул, app никакого изменения не знает. Это и есть 'attached resource'. ConfigMap — это для factor III (Config), не IV.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

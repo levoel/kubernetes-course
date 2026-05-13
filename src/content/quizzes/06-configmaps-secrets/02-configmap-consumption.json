@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "06-configmaps-secrets/02-configmap-consumption",
+  "moduleId": "06-configmaps-secrets",
+  "_meta": {
+    "idPrefix": "k8s-m06-02",
+    "description": "Use IDs: k8s-m06-02-q1, k8s-m06-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m06-02-q1",
+      "type": "multiple-choice",
+      "question": "Pod mounted ConfigMap через subPath: mountPath /etc/nginx/nginx.conf, subPath nginx.conf. После kubectl apply нового ConfigMap проверка показала старое значение в Pod через 10 минут. Почему?",
+      "options": [
+        { "id": "a", "text": "Прошло мало времени — kubelet sync period — 30 минут, нужно подождать ещё" },
+        { "id": "b", "text": "subPath отключает механизм auto-update от kubelet — bind-mount на конкретный inode не подменяется при symlink swap. Файлы НЕ обновятся, нужен rollout restart" },
+        { "id": "c", "text": "ConfigMap кешируется на 30 минут в etcd, после этого Pod увидит новое значение" },
+        { "id": "d", "text": "Это баг текущей версии Kubernetes, требует patch" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "subPath — известная ловушка. Технически: при subPath kubelet делает bind-mount конкретного файла (конкретного inode), а не директории. Когда CM обновляется, kubelet атомарно подменяет файлы через symlink swap в общей директории — но bind-mount с subPath держит ссылку на старый inode, swap его не затрагивает. Результат: контейнер видит старый файл навсегда. Решение: kubectl rollout restart deploy/<name> после каждого изменения ConfigMap, который mount-ится через subPath. Альтернатива — не использовать subPath, mount-ить директорию.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-02-q2",
+      "type": "multiple-choice",
+      "question": "В чём разница между env с configMapKeyRef и envFrom с configMapRef?",
+      "options": [
+        { "id": "a", "text": "Это синонимы, синтаксически разные, функционально одинаковые" },
+        { "id": "b", "text": "env с configMapKeyRef импортирует ОДИН конкретный ключ как ОДНУ env переменную (нужно явно указать key и name переменной). envFrom configMapRef импортирует ВСЕ ключи ConfigMap как env переменные, имя = ключ (опционально с prefix)" },
+        { "id": "c", "text": "env работает только с ConfigMap, envFrom — с ConfigMap и Secret" },
+        { "id": "d", "text": "env обновляется автоматически, envFrom — нет" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "env с valueFrom.configMapKeyRef — точечный импорт: name (имя env var), valueFrom.configMapKeyRef.name (имя CM), valueFrom.configMapKeyRef.key (ключ внутри CM). Одна env, явное переименование. envFrom с configMapRef — массовый импорт: все ключи CM становятся env vars с тем же именем (опционально с prefix). Удобно для Twelve-Factor apps с десятками env vars. Оба работают и с ConfigMap, и с Secret (через configMapKeyRef/configMapRef vs secretKeyRef/secretRef). Оба НЕ обновляются автоматически — env vars устанавливаются при старте контейнера и фиксируются.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-02-q3",
+      "type": "true-false",
+      "question": "Если ConfigMap содержит ключ 'log-level' (с дефисом) и используется через envFrom, в контейнере появится env переменная LOG-LEVEL.",
+      "correctAnswer": false,
+      "explanation": "Env переменные в Unix имеют ограниченное множество валидных имён: regex `[a-zA-Z_][a-zA-Z0-9_]*` (C_IDENTIFIER). Имя с дефисом 'log-level' — НЕВАЛИДНОЕ имя env переменной. При envFrom kubelet **пропускает** такие ключи и пишет warning event в Pod ('Error setting env var key log-level: ...'). Поэтому переменная LOG-LEVEL не появится. Что делать: 1) Переименовать ключ в CM — log_level вместо log-level. 2) Использовать env с явным name (можно дать любое имя): `env: [{name: LOG_LEVEL, valueFrom: configMapKeyRef: {key: log-level}}]`. 3) Mount-ить как volume — там ограничений на имена нет.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-02-q4",
+      "type": "multiple-choice",
+      "question": "Какие способы подключения ConfigMap к Pod АВТОМАТИЧЕСКИ обновляются при изменении ConfigMap (без рестарта Pod)?",
+      "options": [
+        { "id": "a", "text": "Все способы обновляются автоматически" },
+        { "id": "b", "text": "Только env с configMapKeyRef" },
+        { "id": "c", "text": "Только volume mount БЕЗ subPath обновляется через ~1 минуту (kubelet sync period). env, envFrom и volume mount С subPath НЕ обновляются" },
+        { "id": "d", "text": "Только envFrom с обязательной аннотацией auto-reload" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Правила обновления: env с configMapKeyRef — НЕ обновляется (env vars Unix процесса фиксируются в execve, изменить нельзя). envFrom configMapRef — НЕ обновляется (то же ограничение). volume.configMap БЕЗ subPath — обновляется через ~1 минуту (kubelet sync). volume.configMap С subPath — НЕ обновляется (bind-mount на inode не подменяется при symlink swap). Поэтому только volume без subPath даёт auto-update. Но даже там приложение должно само перечитать файл (через inotify или periodic reload) — kubelet только подменяет файлы.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-02-q5",
+      "type": "multiple-choice",
+      "question": "В YAML Pod указано: env с configMapKeyRef.name='non-existent', optional не указан. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Pod успешно запустится без этой env переменной" },
+        { "id": "b", "text": "Pod создастся, но контейнер не запустится: статус CreateContainerConfigError, kubelet будет retry" },
+        { "id": "c", "text": "API server отклонит создание Pod при validation" },
+        { "id": "d", "text": "env переменная установится в пустую строку" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "optional default — false. Если ConfigMap отсутствует, kubelet не может создать контейнер: возвращает CreateContainerConfigError. Pod в статусе ContainerCreating, kubelet retry-ит создание каждые ~10 секунд. Когда ConfigMap будет создан — контейнер успешно запустится. Это типичный сценарий race condition: создаём Pod до того, как создан CM (например, в Helm-чарте). Решения: 1) Контролировать порядок создания (Helm hooks, ArgoCD sync waves). 2) Поставить optional: true — тогда переменная не будет установлена если CM/ключа нет. 3) Использовать init-container, который ждёт появления CM. API server не валидирует существование CM при создании Pod (это слишком дорого) — проверка делается kubelet в момент запуска контейнера.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

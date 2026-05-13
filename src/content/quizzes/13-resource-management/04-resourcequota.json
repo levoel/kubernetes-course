@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "13-resource-management/04-resourcequota",
+  "moduleId": "13-resource-management",
+  "_meta": {
+    "idPrefix": "k8s-m13-04"
+  },
+  "questions": [
+    {
+      "id": "k8s-m13-04-q1",
+      "type": "multiple-choice",
+      "question": "В namespace ResourceQuota: requests.cpu=10, used 8. Pod с requests.cpu=3 — что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod создастся, used станет 11."
+        },
+        {
+          "id": "b",
+          "text": "Admission rejected: exceeded quota requested 3, used 8, limited 10. Сумма 11 > 10. Pod не создаётся."
+        },
+        {
+          "id": "c",
+          "text": "Pod создастся с уменьшенным requests до 2 (10-8)."
+        },
+        {
+          "id": "d",
+          "text": "ResourceQuota не работает на отдельных Pods."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "ResourceQuota admission controller проверяет: used + new <= hard. 8+3=11 > 10 → rejected. Pod не создаётся, errors message детализирует: какой ключ нарушен и текущее состояние. Если это Deployment-ный Pod, ReplicaSet продолжит retry с backoff.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-04-q2",
+      "type": "multiple-choice",
+      "question": "В namespace ResourceQuota с limits.memory=10Gi. Pod без resources блока. Что произойдёт и как починить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod создастся как BestEffort, не учтётся в quota."
+        },
+        {
+          "id": "b",
+          "text": "Admission отвергнет: 'must specify limits.memory for: <container>'. Починка: явные limits в spec ИЛИ создать LimitRange c default — он подставит limits ДО проверки quota."
+        },
+        {
+          "id": "c",
+          "text": "Pod создастся с 0 памяти."
+        },
+        {
+          "id": "d",
+          "text": "ResourceQuota только для namespace-level, на Pods не действует."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Killer момент ResourceQuota: если quota ограничивает limits.memory (или другой compute resource), Pods обязаны явно указать соответствующие limits. Pod без resources rejected. Стандартное решение — LimitRange (default), который подставляет limits на mutating этапе admission. После него ResourceQuota видит уже заполненные limits.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-04-q3",
+      "type": "true-false",
+      "question": "ResourceQuota применяется как hard cap: при заполнении старые объекты не удаляются, новые отвергаются.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "Hard cap — это поведение по умолчанию. Quota не выселяет уже работающие Pods, не уменьшает их requests. Просто отвергает создание новых, когда сумма превысит hard. Existing keep running. Это безопасно для cluster, но требует мониторинга (Prometheus алерт на full quota), потому что rolling update Deployment может зависнуть.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m13-04-q4",
+      "type": "multiple-choice",
+      "question": "ResourceQuota со scopes: [BestEffort] и hard pods=5. В namespace 10 Burstable + 3 BestEffort Pods. Можно ли создать ещё один BestEffort?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Нет, всего 13 Pods > 5."
+        },
+        {
+          "id": "b",
+          "text": "Да, scope BestEffort ограничивает только BestEffort Pods. Сейчас 3 из 5, ещё 2 можно. Burstable не считаются в этой quota."
+        },
+        {
+          "id": "c",
+          "text": "Нет, quota применяется ко всем Pods независимо от scope."
+        },
+        {
+          "id": "d",
+          "text": "Pods будут конвертированы в Burstable."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "scopes сужают применимость quota к Pods, удовлетворяющим всем scopes. Здесь quota считает только BestEffort. Этот паттерн полезен в multi-tier setup: 'неограниченно Burstable, но строго 5 BestEffort'. Аналогично работают scopes Terminating/NotTerminating (Jobs vs Deployments), PriorityClass.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m13-04-q5",
+      "type": "multiple-choice",
+      "question": "ResourceQuota с services.loadbalancers=2. Зачем такая квота?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ограничить latency."
+        },
+        {
+          "id": "b",
+          "text": "В облаке каждый Service type=LoadBalancer создаёт реальный cloud LB ($20+/мес). Без квоты команды случайно ставят десятки LBs. quota services.loadbalancers — cost-control механизм."
+        },
+        {
+          "id": "c",
+          "text": "Ускорить scheduler."
+        },
+        {
+          "id": "d",
+          "text": "Это deprecated."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "services.loadbalancers — счётчик Services type=LoadBalancer в namespace. Каждый такой Service в облаке = реальный LB ресурс (AWS NLB, GCP LB, Azure LB). Стоит денег и часто оформляется как биллинговая статья. Quota не даёт случайно создать кучу LBs. Аналогично services.nodeports, secrets, configmaps.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

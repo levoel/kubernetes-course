@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "19-production-patterns/03-zero-downtime-deployments",
+  "moduleId": "19-production-patterns",
+  "_meta": {
+    "idPrefix": "k8s-m19-03",
+    "description": "Use IDs: k8s-m19-03-q1, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m19-03-q1",
+      "type": "multiple-choice",
+      "question": "PodDisruptionBudget minAvailable=80% для Deployment replicas=10. kubectl drain node-A пытается evict 3 Pods, которые на ней работают. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Все 3 Pods evicted одновременно, downtime" },
+        { "id": "b", "text": "Drain пытается evict последовательно. (1) evict Pod-1 → Available=9 (>=8, требование PDB) → OK. (2) evict Pod-2 → Available=8 (= минимум) → OK. (3) evict Pod-3 → Available=7 (< 8) → API возвращает 429 'cannot evict due to PDB'. Drain ЖДЁТ пока controller создаст новый Pod на другой ноде, он станет Ready, Available вырастет до 9. Тогда evict Pod-3 разрешён. Drain становится медленнее, но capacity всегда сохранена" },
+        { "id": "c", "text": "Drain отменяется и нода остаётся в кластере" },
+        { "id": "d", "text": "PDB ignored при drain" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "PDB защищает от parallel voluntary disruptions. Eviction API проверяет PDB перед каждой evict: если бы evict нарушил PDB — отклоняется с 429. Drain (kubectl drain) использует Eviction API, поэтому respect PDB. Drain не падает, не отменяется — он waits. ReplicaSet/Deployment controller параллельно создаёт замещающие Pods на других нодах. Когда новый Pod становится Available — drain продолжает evict. Это и есть 'controlled disruption' — Available count никогда не падает ниже PDB threshold. Главное условие: PDB selector matches Pod labels.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m19-03-q2",
+      "type": "multiple-choice",
+      "question": "Production app — gRPC server с bidirectional streams живущими по 30 минут. Как обеспечить zero-downtime rolling update?",
+      "options": [
+        { "id": "a", "text": "Использовать стандартный rolling с дефолтным terminationGracePeriodSeconds=30s" },
+        { "id": "b", "text": "Многоэтапно: (1) terminationGracePeriodSeconds: 1800+ (30 min для long streams). (2) В SIGTERM handler вызвать grpcServer.GracefulStop() — перестаёт accept new RPCs, шлёт GOAWAY всем connected клиентам (HTTP/2 graceful disconnect), ждёт active RPCs завершения. (3) preStop sleep 10s (kube-proxy update). (4) Клиенты должны handle GOAWAY — gRPC client автоматически reconnect на другой Pod через DNS/service mesh. (5) maxUnavailable=0 для no capacity drop. (6) PDB защищает от parallel evictions. Service mesh (Istio) упрощает — sidecar обрабатывает GOAWAY централизованно" },
+        { "id": "c", "text": "Использовать Recreate strategy" },
+        { "id": "d", "text": "Только UDP вместо TCP" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Long-lived connections (gRPC streams, WebSocket) требуют специальной обработки graceful shutdown. Default 30s terminationGracePeriodSeconds — мало, streams не успеют завершиться или мигрировать. Решение: (1) Длинный gracePeriod покрывающий typical stream duration. (2) gRPC server GracefulStop() — стандартный pattern: stops accepting + sends GOAWAY + waits. (3) GOAWAY (HTTP/2 frame) — это server-side signal клиенту 'я закрываюсь, найди другой server'. Клиенты должны реализовать handle GOAWAY и reconnect. (4) Без правильной handling в клиенте — streams обрываются. (5) PDB и maxUnavailable=0 — стандартные требования zero-downtime, применимы и здесь. Service mesh добавляет abstraction layer, упрощая координацию.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-03-q3",
+      "type": "true-false",
+      "question": "PodDisruptionBudget защищает от потери Pod-ов при node crash (kernel panic, hardware failure).",
+      "correctAnswer": false,
+      "explanation": "PDB защищает ТОЛЬКО от voluntary disruptions — disruptions, которые admin initiated и controllable: kubectl drain, eviction по priority, cluster autoscaler scale-down. Involuntary disruptions (node crash, kernel panic, network partition, OOMKill, hardware failure) — PDB не помогает, потому что эти события не идут через Eviction API. Pod просто исчезает мгновенно. Для защиты от involuntary disruptions: (1) Spread Pods через topology constraints — не все на одной ноде / zone. (2) Pod anti-affinity. (3) Multiple replicas. (4) HA cluster setup — multi-zone, multi-region. PDB и anti-affinity — complement друг другу.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m19-03-q4",
+      "type": "multiple-choice",
+      "question": "Какая разница между minReadySeconds и initialDelaySeconds в readinessProbe?",
+      "options": [
+        { "id": "a", "text": "Это синонимы" },
+        { "id": "b", "text": "Разные функции на разных уровнях. initialDelaySeconds (на readinessProbe) — kubelet ЖДЁТ N секунд после старта контейнера ДО первой probe. Нужно когда app медленно стартует — не делать early probes которые fail. После initialDelay kubelet начинает probe каждые periodSeconds, Pod Ready=True после первой успешной. minReadySeconds (на Pod-level в Deployment spec) — Pod считается Available только если он Ready=True НЕПРЕРЫВНО дольше N секунд. Если в этот период Ready перейдёт в False — timer reset. Это страховка от Pod-ов, которые становятся Ready, но сразу падают (cold caches, lazy init issues)" },
+        { "id": "c", "text": "initialDelaySeconds устарел" },
+        { "id": "d", "text": "minReadySeconds только для liveness probe" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это две разные защиты в pipeline rolling update. initialDelaySeconds — позволяет app завершить slow startup (загрузка модели, JIT compile, warmup кешей) до того как kubelet начнёт probing. Без него probe failed в первые секунды (app не ready) → Pod considered unhealthy → restart loop. minReadySeconds — это пост-Ready защита. App может стать Ready (probe прошла), но через 2 секунды cold cache miss вызывает crash и Ready=False. Deployment controller, который без minReadySeconds считает Pod Available мгновенно после Ready=True, сразу убивает следующий старый Pod — capacity падает. С minReadySeconds=30 controller ждёт что Pod проработает стабильно 30s до того как считать Available и двигаться дальше rollout.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m19-03-q5",
+      "type": "multiple-choice",
+      "question": "Service type LoadBalancer на AWS использует Classic ELB. Rolling update идёт без downtime внутри cluster (PDB, preStop, ready probe есть), но extern клиенты иногда получают connection refused в течение ~60s после deployment. Что не так?",
+      "options": [
+        { "id": "a", "text": "K8s rolling update неправильно настроен" },
+        { "id": "b", "text": "External Load Balancer (AWS ELB) имеет свой health check, независимый от K8s readiness. ELB scrapes target каждые 30s, deregisters после 2-3 failed checks → до 60-90s latency между 'Pod removed в K8s' и 'ELB перестал слать трафик'. Если ELB пробрасывает на NodePort или Pod IP напрямую — клиенты получают connection refused в этом gap. Решения: (1) AWS ALB Ingress Controller с targetType: ip — target в ALB это Pod IP, ALB watches K8s readiness напрямую, sync быстрее. (2) Длинный terminationGracePeriodSeconds + preStop sleep, чтобы Pod продолжал отвечать пока ELB не deregister. (3) Service mesh (Istio) с sidecar handles координацию" },
+        { "id": "c", "text": "Нужно использовать UDP" },
+        { "id": "d", "text": "Это нормально, нельзя избежать" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "External LB ловушка — частая в production. K8s endpoint removal и kube-proxy update быстрые, но внешний LB живёт по своим правилам. Classic ELB health check каждые 30s, threshold обычно 2-3 failed checks — итого 60-90s до deregistration. В это время LB продолжает слать трафик на target (NodePort или Pod IP), который уже не отвечает (или другой Pod на той же ноде через NodePort, что тоже неправильно). Решения: (1) ALB с targetType: ip — watches K8s endpoints напрямую через AWS Load Balancer Controller, sync near-instant. (2) preStop sleep matching LB health check interval (sleep 35s) — Pod продолжает отвечать пока LB deregister. (3) Service mesh handles. Главное — понимать что K8s и external LB — две distributed системы которые надо координировать.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

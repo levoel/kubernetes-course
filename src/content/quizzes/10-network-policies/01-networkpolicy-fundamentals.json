@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "10-network-policies/01-networkpolicy-fundamentals",
+  "moduleId": "10-network-policies",
+  "_meta": {
+    "idPrefix": "k8s-m10-01"
+  },
+  "questions": [
+    {
+      "id": "k8s-m10-01-q1",
+      "type": "multiple-choice",
+      "question": "Вы создали NetworkPolicy с правильным YAML, kubectl apply прошёл успешно, kubectl describe показывает все rules. Но Pods продолжают общаться так, будто policy нет. Самая вероятная причина?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Нужно сделать kubectl rollout restart pods — policy применяется только к новым Pod."
+        },
+        {
+          "id": "b",
+          "text": "CNI plugin в кластере не поддерживает NetworkPolicy (например, vanilla Flannel или default bridge). API server принял объект, но enforcement отсутствует."
+        },
+        {
+          "id": "c",
+          "text": "NetworkPolicy всегда требует RBAC ClusterRole NetworkPolicyAdmin перед применением."
+        },
+        {
+          "id": "d",
+          "text": "Версия Kubernetes ниже 1.20 — NetworkPolicy не работает на старых кластерах."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Kubernetes API хранит NetworkPolicy, но реальное enforcement делает CNI plugin. Flannel в vanilla режиме и default bridge не реализуют policy. Без Calico/Cilium/Antrea/Weave объект — пустой YAML без эффекта. Это диагностируется в первую очередь: kubectl get pods -n kube-system | grep -E 'calico|cilium|antrea|weave'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-01-q2",
+      "type": "multiple-choice",
+      "question": "По умолчанию, без NetworkPolicy в namespace, какой трафик разрешён между Pods?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только в пределах того же Deployment."
+        },
+        {
+          "id": "b",
+          "text": "Только если Pods имеют одинаковые labels."
+        },
+        {
+          "id": "c",
+          "text": "Любой Pod-Pod трафик в любом namespace на любой порт — модель default-allow (open by default)."
+        },
+        {
+          "id": "d",
+          "text": "Никакой — Kubernetes стартует с default-deny, и policy открывает доступ."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Kubernetes networking — default-allow. Без NetworkPolicy любой Pod может достучаться до любого другого Pod по PodIP. Это сделано для удобства dev, но в production требует включения policies для zero-trust модели.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-01-q3",
+      "type": "true-false",
+      "question": "В spec NetworkPolicy указан только блок egress, но policyTypes не указан явно. Egress будет применён надёжно без явного [Egress] в policyTypes.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "Хотя K8s по эвристике обычно добавляет Egress в policyTypes если есть блок egress, полагаться на это рискованно. Если кто-то скопировал policy с [Ingress] и забыл поменять, egress будет тихо проигнорирован — без warning, без error. На CKAD всегда указывайте policyTypes явно.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m10-01-q4",
+      "type": "multiple-choice",
+      "question": "К одному Pod применяются две NetworkPolicy: policy-A разрешает ingress от web:80, policy-B разрешает от monitoring:9100. Какой эффективный набор разрешений?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только пересечение: трафик от Pods, которые ОДНОВРЕМЕННО web и monitoring."
+        },
+        {
+          "id": "b",
+          "text": "Только первая applied policy (по timestamp)."
+        },
+        {
+          "id": "c",
+          "text": "Объединение (OR): web→:80 ИЛИ monitoring→:9100. Все policies, применимые к Pod, объединяются по OR."
+        },
+        {
+          "id": "d",
+          "text": "Policy конфликтуют — apiserver отвергает обе."
+        }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Несколько policies на один Pod объединяются логическим OR — это аддитивная модель. Pod становится isolated, разрешено объединение всех applicable rules. Способа сделать deny-over-allow в стандартном NetworkPolicy нет, для этого AdminNetworkPolicy v1.34+ или CNI-specific CRDs.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m10-01-q5",
+      "type": "multiple-choice",
+      "question": "Что значит spec.podSelector: &#123;&#125; в NetworkPolicy?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod selector не задан — policy не применяется ни к одному Pod."
+        },
+        {
+          "id": "b",
+          "text": "Все Pods в namespace policy. Пустой селектор matches всех."
+        },
+        {
+          "id": "c",
+          "text": "Только Pods без labels."
+        },
+        {
+          "id": "d",
+          "text": "Все Pods во всех namespaces в кластере."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Пустой селектор matches ВСЕ Pods в namespace, где создана NetworkPolicy. Это типичный паттерн для namespace-wide правил (deny-all, allow-dns). Не путать с from: [] (никто не разрешён) или отсутствием from (любой разрешён).",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

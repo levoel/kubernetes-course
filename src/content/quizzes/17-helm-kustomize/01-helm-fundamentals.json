@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "17-helm-kustomize/01-helm-fundamentals",
+  "moduleId": "17-helm-kustomize",
+  "_meta": {
+    "idPrefix": "k8s-m17-01",
+    "description": "Use IDs: k8s-m17-01-q1, k8s-m17-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m17-01-q1",
+      "type": "multiple-choice",
+      "question": "В чём ключевое архитектурное отличие Helm 3 от Helm 2, и почему оно важно для безопасности?",
+      "options": [
+        { "id": "a", "text": "Helm 3 использует YAML вместо JSON для манифестов" },
+        { "id": "b", "text": "Helm 3 убрал серверный компонент Tiller — клиент-онли с использованием kubeconfig пользователя. В Helm 2 Tiller был Deployment с cluster-admin правами, что приводило к RBAC bypass: любой с доступом к Tiller получал admin на весь кластер" },
+        { "id": "c", "text": "Helm 3 быстрее работает с большими charts" },
+        { "id": "d", "text": "Helm 3 поддерживает только OCI registries, Helm 2 — HTTP" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Главное изменение Helm 3 — убран Tiller (server-side компонент в kube-system с cluster-admin правами). В Helm 2 Helm CLI отправлял templates Tiller-у, тот применял от своего имени — RBAC проверялся на Tiller, не на пользователя. Это давало возможность privilege escalation: любой пользователь с port-forward или внутрикластерным доступом к Tiller pod получал cluster-admin. Helm 3 client-only: использует kubeconfig пользователя, RBAC проверяется напрямую как для kubectl. Релизы хранятся как Secrets в namespace релиза (а не в kube-system как ConfigMaps Tiller-а). OCI поддержка добавилась позже как отдельный feature.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-01-q2",
+      "type": "multiple-choice",
+      "question": "Где Helm 3 хранит state release-а после helm install?",
+      "options": [
+        { "id": "a", "text": "В etcd через Custom Resource Definition типа HelmRelease" },
+        { "id": "b", "text": "В Secret типа helm.sh/release.v1 с именем sh.helm.release.v1.<release>.v<revision> в namespace релиза" },
+        { "id": "c", "text": "В файле ~/.helm/state на клиенте — никакого state в кластере" },
+        { "id": "d", "text": "В ConfigMap в namespace kube-system" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "По дефолту Helm 3 использует Secret driver. Каждая ревизия release сохраняется как отдельный Secret типа helm.sh/release.v1 с именем sh.helm.release.v1.<release-name>.v<revision> в namespace того же release. Data['release'] содержит gzip+base64 от JSON со всеми rendered manifests, final values, метаданными. ConfigMap-driver был дефолтом в Helm 2 (Tiller хранил в kube-system) — в Helm 3 он опциональный (--driver=configmap). Также есть SQL-driver для централизованного хранения. CRD HelmRelease используется в Flux CD — это уже tooling над Helm.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m17-01-q3",
+      "type": "true-false",
+      "question": "helm uninstall web автоматически удаляет CRDs, которые были установлены из директории crds/ в chart-е.",
+      "correctAnswer": false,
+      "explanation": "По дизайну CRDs НЕ удаляются при helm uninstall — это специальное поведение для безопасности. CRDs часто разделяются между несколькими релизами (например, два релиза одного оператора в разных namespaces). Если бы один helm uninstall удалил CRD — все CustomResources, использующие этот CRD (даже из других релизов), исчезли бы через garbage collection ownerReferences. Помимо этого, CRDs upgrade тоже не происходит автоматически при helm upgrade. Управление CRD lifecycle делается либо отдельным chart-ом для CRDs (recommended), либо kubectl apply -f crds/ вручную.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-01-q4",
+      "type": "multiple-choice",
+      "question": "helm install web bitnami/redis в namespace cache. Через час helm install cache bitnami/redis в том же namespace cache. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "Ошибка: nельзя install второй release того же chart в одном namespace" },
+        { "id": "b", "text": "Helm заменит первый release вторым (force-upgrade поведение)" },
+        { "id": "c", "text": "Создадутся два независимых релиза с разными именами (web и cache). Каждый получит свой набор resources (имена префиксуются {{ .Release.Name }}), свою revision history, свой Release Secret. Они полностью изолированы — можно upgrade один без затрагивания другого" },
+        { "id": "d", "text": "Ошибка: имя cache конфликтует с namespace cache" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Helm specifically спроектирован для multi-instance same-chart deployments. Один Chart может быть установлен много раз — каждый release независим. У web будут resources web-redis-master, web-redis-replicas и т.д. У cache — cache-redis-master, cache-redis-replicas. Поскольку правильный chart использует {{ .Release.Name }} в metadata.name всех resources, конфликтов имён нет. Каждый release имеет свой Release Secret (sh.helm.release.v1.web.v1 и sh.helm.release.v1.cache.v1). Можно сделать helm upgrade web без затрагивания cache. helm list -n cache покажет оба.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m17-01-q5",
+      "type": "multiple-choice",
+      "question": "В Chart.yaml есть поля version и appVersion. Какое из утверждений ВЕРНО?",
+      "options": [
+        { "id": "a", "text": "version и appVersion должны совпадать" },
+        { "id": "b", "text": "version — это SemVer самого Chart-а (увеличивается при изменении templates), appVersion — версия приложения, которое chart упаковывает (например, Redis 7.2.4). Они эволюционируют независимо: можно обновить chart structure без изменения app, или наоборот — обновить app, оставив chart structure той же" },
+        { "id": "c", "text": "version — для kubectl, appVersion — для Helm CLI" },
+        { "id": "d", "text": "appVersion deprecated в Helm 3, использовать только version" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это два независимых SemVer: version — версия chart-а (templates, values structure, dependencies), appVersion — версия упакованного приложения. Примеры: bitnami/redis chart version 18.5.0 пакует Redis appVersion 7.2.4. При обновлении image redis до 7.4 — chart version может стать 18.5.1 (patch — только image tag поменялся), appVersion 7.4.0. При значительной переработке chart structure (refactoring templates, changed values schema) — chart version 19.0.0 (major), но appVersion может остаться 7.2.4 (тот же Redis). helm search показывает обе версии. На helm install --version 18.5.0 пиннится именно chart version. На уровне K8s manifests appVersion часто попадает в label app.kubernetes.io/version.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

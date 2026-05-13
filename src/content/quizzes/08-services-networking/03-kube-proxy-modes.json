@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "08-services-networking/03-kube-proxy-modes",
+  "moduleId": "08-services-networking",
+  "_meta": {
+    "idPrefix": "k8s-m08-03",
+    "description": "Use IDs: k8s-m08-03-q1, k8s-m08-03-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m08-03-q1",
+      "type": "multiple-choice",
+      "question": "kube-proxy в iptables-mode реализует load balancing между N endpoints через какой механизм?",
+      "options": [
+        { "id": "a", "text": "Round-robin counter в kernel: каждый новый пакет — следующий endpoint" },
+        { "id": "b", "text": "Probability-based selection: цепочка KUBE-SVC-XXX содержит N правил с уменьшающейся probability (1/N, 1/(N-1), ..., 1) — даёт равномерное распределение" },
+        { "id": "c", "text": "Random hash от client IP + port — каждое соединение хешируется" },
+        { "id": "d", "text": "Iptables прокидывает все пакеты на kube-proxy demon в userspace, который балансит сам" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "iptables не имеет нативного round-robin. kube-proxy использует модуль `statistic` с `--mode random --probability X`. Для N endpoints формируется цепочка из N правил: первое с probability 1/N, второе с 1/(N-1) от оставшихся (после провалившейся первой), и так далее. Последнее правило без probability — забирает всё что не попало в предыдущие. Математически это даёт равномерное распределение 1/N на каждый endpoint. Пример для 3 endpoints: 0.333, 0.5, 1.0. Иptables оперирует в kernel (xt_statistic модуль) — никакого userspace перехвата. Hash от client IP — это `sessionAffinity: ClientIP` (sticky), а не default balancing.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-03-q2",
+      "type": "multiple-choice",
+      "question": "В чём главное преимущество IPVS-mode перед iptables-mode на больших кластерах с 5000+ Services?",
+      "options": [
+        { "id": "a", "text": "IPVS работает без kernel — в userspace, не блокирует netfilter" },
+        { "id": "b", "text": "IPVS хранит правила в hash table — O(1) lookup независимо от числа Services. Iptables использует линейный scan O(N) правил, что даёт значительный latency при тысячах Services" },
+        { "id": "c", "text": "IPVS поддерживает HTTPS termination, iptables — нет" },
+        { "id": "d", "text": "IPVS интегрирован с Ingress controllers, iptables — нет" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Iptables хранит правила в виде последовательных цепочек, и netfilter обрабатывает их через **linear scan** — проверяет правила по порядку до match. С тысячами Services это десятки тысяч правил, каждый пакет добавляет существенный latency. Хуже того, при изменениях kube-proxy перегенерирует ВЕСЬ набор через iptables-restore — секунды блокировки netfilter. IPVS — это kernel-level L4 LB, разработанный для load balancing. Правила хранятся в **hash table** — O(1) lookup независимо от размера. Это позволяет масштабироваться до 10000+ Services. IPVS работает в kernel (как и iptables), оба не используют userspace для обработки пакетов.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-03-q3",
+      "type": "true-false",
+      "question": "Если kube-proxy упал на ноде, существующие соединения через ClusterIP сразу перестанут работать.",
+      "correctAnswer": false,
+      "explanation": "kube-proxy создаёт правила (в iptables/IPVS/nftables), но **сам не обрабатывает пакеты** — это делает kernel netfilter/IPVS subsystem. Если kube-proxy упал, существующие правила остаются в kernel и продолжают работать. Новые соединения тоже работают по существующим правилам. Что НЕ работает: kube-proxy не обновит правила на изменения — если Pod упал и был пересоздан с новым IP, новый IP не появится в правилах, и трафик будет уходить на несуществующий backend. То есть kube-proxy critical для синхронизации правил с реальным состоянием, но не для самого forwarding'а. На практике kube-proxy запускается как DaemonSet с restart policy — он быстро поднимется обратно.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-03-q4",
+      "type": "multiple-choice",
+      "question": "У NodePort Service с externalTrafficPolicy: Local. На ноде A нет backend Pod-ов (только на B и C). Пакет приходит на NodeA:30080. Что произойдёт?",
+      "options": [
+        { "id": "a", "text": "kube-proxy на ноде A перенаправит пакет на ноду B или C через CNI" },
+        { "id": "b", "text": "Пакет будет отброшен (DROP) — Local policy запрещает forward на другие ноды. Cloud LB будет считать ноду A unhealthy и не направлять на неё трафик" },
+        { "id": "c", "text": "Пакет попадёт на kube-proxy pod на ноде A, который сам сделает proxy на любой backend" },
+        { "id": "d", "text": "Pod-controller автоматически создаст backend Pod на ноде A" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "**externalTrafficPolicy: Local** запрещает forward пакета на другую ноду. Логика: пакет обрабатывается только если на этой ноде есть как минимум один Ready endpoint этого Service. Если нет — пакет DROP. Цель: сохранить **source IP клиента** (без SNAT на NodeIP) и убрать лишний cross-node hop. Cloud LB (AWS NLB, GCP LB) понимают это: они опрашивают health на `/healthz` каждой ноды (порт kube-proxy 10256), который возвращает 200 только если на ноде есть endpoints. Ноды без endpoints — unhealthy, LB их не использует. Compromise: client IP сохранён, но нагрузка может быть неравномерной (если у нод разное число endpoints).",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-03-q5",
+      "type": "multiple-choice",
+      "question": "Что такое цепочки KUBE-MARK-MASQ в iptables-mode kube-proxy и зачем они нужны?",
+      "options": [
+        { "id": "a", "text": "Для маркировки пакетов, требующих source NAT (SNAT/MASQUERADE) в POSTROUTING. Нужно для: hairpin (Pod пишет на свой Service ClusterIP), NodePort с externalTrafficPolicy: Cluster (трафик cross-node теряет client IP но иначе не сможет вернуться)" },
+        { "id": "b", "text": "Для маркировки malicious пакетов и их dropping" },
+        { "id": "c", "text": "Это deprecated механизм, в современных кластерах не используется" },
+        { "id": "d", "text": "Для приоритизации трафика — QoS marking" }
+      ],
+      "correctAnswer": "a",
+      "explanation": "kube-proxy кроме DNAT часто требует и SNAT — переписывание source IP. Например: Pod пишет на ClusterIP своего же Service, DNAT попадает на него же (hairpin) — без SNAT пакет придёт с src=собственный PodIP, backend увидит self-connection и может отвергнуть. С SNAT на NodeIP это работает. Похожая ситуация — NodePort cross-node: пакет от external client пришёл на NodeA, DNAT на Pod на NodeB. Без SNAT обратный пакет от Pod на NodeB пойдёт напрямую клиенту через свою ноду, client увидит src=NodeB вместо NodeA — выбросит как unsolicited. SNAT на NodeA исправляет. KUBE-MARK-MASQ ставит nf-mark на такие пакеты в PREROUTING, а финальный SNAT (MASQUERADE) делается в POSTROUTING по этой метке.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

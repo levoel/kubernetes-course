@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "18-crds-operators/02-operator-pattern",
+  "moduleId": "18-crds-operators",
+  "_meta": {
+    "idPrefix": "k8s-m18-02",
+    "description": "Use IDs: k8s-m18-02-q1, k8s-m18-02-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m18-02-q1",
+      "type": "multiple-choice",
+      "question": "Поставлен cert-manager (operator), создан Certificate CR. Через несколько секунд kubectl describe certificate показывает status.conditions Ready=True, и появился Secret с TLS-сертификатом. Какие компоненты были задействованы?",
+      "options": [
+        { "id": "a", "text": "Только apiserver — он автоматически создал Secret из Certificate" },
+        { "id": "b", "text": "cert-manager controller (Pod в namespace cert-manager) получил Watch event на создание Certificate CR, выполнил reconcile: создал CertificateRequest CR, который другой controller cert-manager обработал, заказал сертификат у issuer (Let's Encrypt / self-signed CA), результат положил в Secret через apiserver. Controller также обновил Certificate.status.conditions" },
+        { "id": "c", "text": "kubelet прочитал Certificate и создал TLS-сертификат локально" },
+        { "id": "d", "text": "Это сделал scheduler — он распределяет certificate work между nodes" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это классический operator workflow. (1) Пользователь создаёт Certificate CR через apiserver. (2) cert-manager controller Pod, подписанный через informer на Certificate, получает ADDED event. (3) Внутри Reconcile(): controller читает spec.dnsNames, spec.issuerRef, и создаёт CertificateRequest CR (другой kind, тоже cert-manager). (4) Другой контроллер (CertificateRequest controller) обрабатывает запрос: вызывает Issuer API (для Let's Encrypt — выполняет ACME challenge, для self-signed — генерирует через crypto), получает cert+key. (5) Pakuje в Secret kind: kubernetes.io/tls. (6) Обновляет Certificate.status.conditions=[Ready=True]. apiserver не делает ничего из этого — он только passive store и event broker.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-02-q2",
+      "type": "multiple-choice",
+      "question": "Что значит, что reconcile loop level-based, а не edge-based, и почему это важно для устойчивости operator-а?",
+      "options": [
+        { "id": "a", "text": "level-based значит, что controller реагирует на каждое событие, edge-based — только на изменения" },
+        { "id": "b", "text": "level-based значит: reconcile получает CURRENT state мира и реагирует на него (читает CR, читает существующие Pods/STS, сравнивает с desired, применяет diff). Идемпотентен. Edge-based — реагирует на change events. Level-based устойчив к: missed events во время рестарта controller, network glitches, дублирующимся events. Built-in K8s controllers тоже level-based — это контракт reconciliation" },
+        { "id": "c", "text": "level-based controllers быстрее, edge-based медленнее" },
+        { "id": "d", "text": "Разница в логировании — level-based пишет в журнал, edge-based в файл" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Level-based reconcile: каждый вызов читает current state мира и сравнивает с desired state из CR. Если есть diff — применяется. Это идемпотентно — можно вызвать N раз, результат один. При старте controller через informer делает LIST всех CR (initial sync) — не пропускается ни один объект, даже если controller был выключен часами. Edge-based реагировал бы на конкретный change event ('CR создан', 'CR обновлён') — пропустил event = пропустил work. K8s built-in controllers (Deployment, ReplicaSet, StatefulSet) — все level-based. Operators следуют тому же pattern через controller-runtime framework. Это даёт устойчивость к crashes, network issues, и просто упрощённую mental model: 'я реконсилирую current state', а не 'я обрабатываю поток событий'.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m18-02-q3",
+      "type": "true-false",
+      "question": "Если удалить namespace cert-manager, в котором стоит cert-manager operator, все Certificate CR в других namespaces удалятся.",
+      "correctAnswer": false,
+      "explanation": "Certificate CRs останутся в своих namespaces — у них scope: Namespaced, они owned by user/team, не cert-manager namespace. Но controller (Deployment в cert-manager namespace) мёртв, никто не реконсилирует CR. Выданные ранее TLS Secret останутся, но при истечении не будут renewed. Новые Certificate CR не получат сертификат — будут висеть в Pending. После переустановки cert-manager controller через initial sync обнаружит все Certificate и продолжит работу. КРИТИЧНО: НЕ удалять CRD certificates.cert-manager.io — это бы каскадно удалило все Certificate CRs через owner references / garbage collector, что снесло бы всю TLS-конфигурацию в кластере. Операторские CRD удалять обычно не нужно никогда.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-02-q4",
+      "type": "multiple-choice",
+      "question": "Operator-Deployment имеет replicas: 1, и --leader-elect=true. Зачем leader election, если только одна replica?",
+      "options": [
+        { "id": "a", "text": "Это ошибка конфигурации — leader-elect не нужен при replicas=1" },
+        { "id": "b", "text": "Во время rolling update Deployment два Pod-а активны одновременно (старый ещё работает, новый стартует). Без leader election оба реагируют на CR — двойной reconcile, конфликты update, гонки. Leader election даёт безопасный hand-over: один Pod держит Lease, второй ждёт в hot standby; при завершении старого Lease освобождается и новый подхватывает" },
+        { "id": "c", "text": "Leader election ускоряет старт Pod" },
+        { "id": "d", "text": "Для совместимости со старыми версиями Kubernetes" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Leader election в одно-replica operator — защита от моментов rolling update, когда работают 2 Pod одновременно. Lease object (coordination.k8s.io/v1) — это shared lock, который Pod держит на короткий период (TTL ~15s, renewed); только держатель Lease считается leader и обрабатывает reconciles. Остальные Pods — standby. Когда лидер завершается (SIGTERM, освобождение Lease), один из standby подхватывает Lease почти моментально. Без leader election при двух одновременно активных Pod каждый бы обрабатывал каждый CR — race conditions, double-create resources, broken state. Также leader election критичен для HA setup operator: replicas: 2-3 с anti-affinity — лидер один, остальные failover-готовы.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m18-02-q5",
+      "type": "multiple-choice",
+      "question": "Как realисуется automatic cascade delete: при удалении PostgresCluster CR удаляются связанные StatefulSet, Service, PVC?",
+      "options": [
+        { "id": "a", "text": "Operator вручную в Reconcile проверяет deletion timestamp и удаляет children" },
+        { "id": "b", "text": "Через ownerReferences. Когда operator создаёт StatefulSet/Service/Secret для CR, он устанавливает metadata.ownerReferences: [PostgresCluster <name>]. apiserver garbage collector watches owners — когда owner deleted, child объекты GC-ятся каскадно автоматически. Никакого custom delete-handler не нужно, K8s сам убирает orphan ресурсы" },
+        { "id": "c", "text": "kubelet удаляет связанные Pods при удалении CR" },
+        { "id": "d", "text": "Каскадное удаление невозможно — нужно использовать finalizers вручную" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Это garbage collection через ownerReferences — стандартный K8s механизм. Когда operator создаёт child resource (StatefulSet и т.д.), он сетит metadata.ownerReferences: [{apiVersion: example.com/v1, kind: PostgresCluster, name: my-cluster, uid: ...}]. apiserver garbage-collector controller watches ВСЕ объекты и поддерживает graph ownership. При удалении PostgresCluster — все объекты с ownerReferences указывающим на этот UID помечаются для удаления и через короткое время GC-ятся. Это автоматическое cascade без необходимости implementing custom finalize logic в operator. Finalizers — это другой механизм: для async cleanup, когда нужно сделать work ДО удаления (например, удалить cloud-ресурсы). Большинство operators используют ownerReferences для cascade и опционально finalizers для async cleanup.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

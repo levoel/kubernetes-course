@@ -1,0 +1,131 @@
+{
+  "lessonSlug": "04-pods-images/03-restart-policy",
+  "moduleId": "04-pods-images",
+  "_meta": {
+    "idPrefix": "k8s-m04-03"
+  },
+  "questions": [
+    {
+      "id": "k8s-m04-03-q1",
+      "type": "multiple-choice",
+      "question": "Какие значения restartPolicy допустимы для Deployment?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Always или OnFailure"
+        },
+        {
+          "id": "b",
+          "text": "Только Always — API server отвергает другие."
+        },
+        {
+          "id": "c",
+          "text": "OnFailure или Never — Deployment управляет жизнью Pod-ов, ему не нужен Always."
+        },
+        {
+          "id": "d",
+          "text": "Любое из трёх; default OnFailure."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Deployment / ReplicaSet / StatefulSet / DaemonSet требуют restartPolicy: Always — это валидируется на API server. Только Job и CronJob могут использовать OnFailure или Never; голые Pod могут использовать любое.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-03-q2",
+      "type": "multiple-choice",
+      "question": "Pod в CrashLoopBackOff. kubectl logs <pod> возвращает пусто. Почему и что делать?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubelet потерял логи; нужно kubectl delete pod, чтобы получить новые."
+        },
+        {
+          "id": "b",
+          "text": "Контейнер сейчас не запущен (kubelet ждёт backoff), нужно kubectl logs <pod> --previous, чтобы получить логи предыдущего падения."
+        },
+        {
+          "id": "c",
+          "text": "Логи пишутся только в Promtail; обычный kubectl logs ничего не показывает."
+        },
+        {
+          "id": "d",
+          "text": "Pod в CrashLoopBackOff не пишет логи никогда — нужно exec в Pod, что невозможно когда он в backoff."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Между падениями kubelet ждёт backoff; контейнер не запущен, поэтому kubectl logs текущего инстанса возвращает пусто. Флаг --previous достаёт логи последнего упавшего инстанса — самая забываемая команда CKAD.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-03-q3",
+      "type": "true-false",
+      "question": "kubelet применяет к backoff сброс счётчика, если контейнер проработал без падений 10 минут подряд.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "true",
+      "explanation": "После 10 минут стабильной работы счётчик backoff сбрасывается. Следующее падение снова начнётся с 10s паузы, а не с 300s cap.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-03-q4",
+      "type": "multiple-choice",
+      "question": "Pod 'migrate' в CrashLoopBackOff. describe показывает 'Error: cannot find environment variable DATABASE_URL'. envFrom ссылается на ConfigMap 'app-config', которого нет. Какой минимальный набор действий починит Pod?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl delete pod migrate — Deployment пересоздаст и всё заработает."
+        },
+        {
+          "id": "b",
+          "text": "Создать ConfigMap 'app-config' с DATABASE_URL; kubelet подхватит изменение при следующей попытке restart."
+        },
+        {
+          "id": "c",
+          "text": "Передеплоить кластер."
+        },
+        {
+          "id": "d",
+          "text": "Изменить spec.containers[].image — новый образ заработает без переменных."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Удаление Pod не помогает — Deployment пересоздаст с теми же envFrom и снова не найдёт ConfigMap. Нужно создать недостающий ресурс; kubelet при следующем restart-tick подхватит. Если стейт CreateContainerConfigError зависнет — можно сделать kubectl delete pod после создания ConfigMap, чтобы ускорить.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-03-q5",
+      "type": "multiple-choice",
+      "question": "Backoff между перезапусками контейнера. Каков примерный ряд пауз?",
+      "options": [
+        {
+          "id": "a",
+          "text": "1s, 2s, 4s, 8s, 16s — экспонента, cap 60s."
+        },
+        {
+          "id": "b",
+          "text": "10s, 20s, 40s, 80s, 160s, 300s (cap)."
+        },
+        {
+          "id": "c",
+          "text": "1m, 5m, 10m, 30m, 1h — линейный рост."
+        },
+        {
+          "id": "d",
+          "text": "Постоянно 5 секунд, без backoff."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Стандартный exponential backoff kubelet: 10s, 20s, 40s, 80s, 160s, дальше cap 300 секунд. Сброс через 10 минут стабильной работы.",
+      "bloomLevel": "conceptual"
+    }
+  ]
+}

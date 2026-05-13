@@ -1,0 +1,65 @@
+{
+  "lessonSlug": "01-kubernetes-landscape/01-what-is-kubernetes",
+  "moduleId": "01-kubernetes-landscape",
+  "_meta": { "idPrefix": "k8s-m01-01" },
+  "questions": [
+    {
+      "id": "k8s-m01-01-q1",
+      "type": "multiple-choice",
+      "question": "Какая система была прямым предшественником Kubernetes и в каком году Google открыл исходный код K8s?",
+      "options": [
+        { "id": "a", "text": "Apache Mesos, 2013" },
+        { "id": "b", "text": "Borg (через research-проект Omega), 2014" },
+        { "id": "c", "text": "Docker Swarm, 2015" },
+        { "id": "d", "text": "OpenShift, 2012" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Прямым предшественником Kubernetes была внутренняя система Google Borg, работавшая с начала 2000-х и оркестрировавшая практически весь продакшен Google. В 2013 году появился research-проект Omega — переосмысление Borg с lock-free scheduler и shared state, который так и не стал production, но повлиял на архитектуру публичного преемника. В июне 2014 года Google открыл исходный код Kubernetes на Go, и через год — в июле 2015 — вышел v1.0 одновременно с созданием CNCF. Mesos и Swarm — параллельные оркестраторы, не предшественники. OpenShift — это Red Hat distribution Kubernetes, появилась позже и не имеет отношения к происхождению K8s.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-01-q2",
+      "type": "multiple-choice",
+      "question": "Что НЕ является ответственностью Kubernetes (то есть Kubernetes этого делать не предназначен)?",
+      "options": [
+        { "id": "a", "text": "Запуск контейнеров через container runtime (containerd, CRI-O) на узлах" },
+        { "id": "b", "text": "Перенос Pod-ов с упавшего узла на работающие" },
+        { "id": "c", "text": "Сборка контейнерных образов из Dockerfile" },
+        { "id": "d", "text": "Service discovery между Pod-ами через DNS" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Kubernetes не собирает образы — этим занимаются отдельные инструменты: Docker, Buildah, Kaniko, BuildKit. Kubernetes только запускает уже собранные образы из registry. Это принципиальная граница: K8s — оркестратор, не build-система. (a) — Kubernetes говорит с container runtime через CRI (gRPC), но сам не запускает контейнеры — это делает containerd/CRI-O. Однако планирование запуска (выбор узла, инструкции kubelet) — это его ответственность. (b) — это базовая функция Deployment controller + scheduler + kubelet: при падении узла Pod-ы пересоздаются на других. (d) — встроенная функция через Service + EndpointSlices + CoreDNS. Образы собираются в CI-системе (GitHub Actions, Jenkins) или локально через Docker — и push-ятся в registry, откуда Kubernetes их забирает.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-01-q3",
+      "type": "multiple-choice",
+      "question": "Что такое reconcile loop в контексте Kubernetes?",
+      "options": [
+        { "id": "a", "text": "Цикл сборки образа в CI, который синхронизирует код с registry" },
+        { "id": "b", "text": "Бесконечный цикл контроллера, сравнивающий желаемое состояние из etcd с реальным и инициирующий действия для устранения расхождений" },
+        { "id": "c", "text": "Механизм rolling update в Deployment, который заменяет старые Pod-ы новыми по одному" },
+        { "id": "d", "text": "Периодическая задача CronJob, запускающаяся по расписанию" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Reconcile loop — фундаментальный паттерн Kubernetes: каждый контроллер (Deployment controller, ReplicaSet controller, scheduler, kubelet и т.д.) непрерывно наблюдает за объектами через watch streams на kube-apiserver, сравнивает желаемое состояние (то, что в etcd) с реальным (живые Pod-ы, состояние узлов) и предпринимает действия для устранения расхождения. Этот цикл — суть декларативной модели Kubernetes: вы описываете 'что должно быть', а контроллеры приводят реальность к этому описанию. (a) — это CI/CD pipeline, не reconcile loop. (c) — rolling update использует reconcile loop, но это конкретный механизм, а не определение паттерна. (d) — CronJob — workload-объект, не reconciliation.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m01-01-q4",
+      "type": "true-false",
+      "question": "Kubernetes — это PaaS (Platform-as-a-Service), потому что он автоматически предоставляет приложениям базы данных и очереди сообщений.",
+      "correctAnswer": false,
+      "explanation": "Это утверждение неверно. Kubernetes НЕ является PaaS. Он не предоставляет middleware вроде баз данных, очередей или search engines — это работа отдельных решений (managed RDS, Kafka в K8s через operator, и т.д.). Heroku и Cloud Foundry — PaaS, потому что добавляют услуги поверх runtime. Kubernetes — это фундамент, на котором можно построить PaaS, и именно так работает OpenShift. K8s решает оркестрацию: где запустить Pod, как обеспечить service discovery, как сделать rolling update. Базы данных и очереди можно запустить в K8s (как StatefulSets), но это не встроенная функция — вы сами выбираете и деплоите Postgres, Kafka, Redis. Kubernetes — не PaaS, не serverless, не CI/CD, не monitoring. Это операционная система для кластера.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m01-01-q5",
+      "type": "true-false",
+      "question": "В отличие от docker-compose, Kubernetes хранит желаемое состояние всех объектов в распределённом state-store (etcd) и непрерывно приводит реальность к этому состоянию через reconcile loops.",
+      "correctAnswer": true,
+      "explanation": "Утверждение верно и формулирует ключевое архитектурное различие. docker-compose не имеет state-store: вы запускаете compose up, контейнеры стартуют, и если узел падает — никто их не пересоздаст. Compose работает на одной машине и при перезапуске начинает 'с чистого листа'. Kubernetes хранит всё состояние в etcd — распределённом key-value store (обычно реплика 3 или 5) — и набор контроллеров непрерывно (часто несколько раз в секунду) сравнивает желаемое состояние с реальным и устраняет расхождения. Это и есть базовый принцип self-healing: упал Pod — controller заметит и пересоздаст; упал узел — Pod-ы переедут на другие. Без распределённого state-store ничего этого не работает.",
+      "bloomLevel": "applied"
+    }
+  ]
+}

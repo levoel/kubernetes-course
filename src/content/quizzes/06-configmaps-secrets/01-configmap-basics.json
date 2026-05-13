@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "06-configmaps-secrets/01-configmap-basics",
+  "moduleId": "06-configmaps-secrets",
+  "_meta": {
+    "idPrefix": "k8s-m06-01",
+    "description": "Use IDs: k8s-m06-01-q1, k8s-m06-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m06-01-q1",
+      "type": "multiple-choice",
+      "question": "Команда `kubectl create configmap nginx-config --from-file=server.conf=./nginx.conf` была выполнена. Какой ключ появится в data ConfigMap?",
+      "options": [
+        { "id": "a", "text": "nginx.conf — basename файла" },
+        { "id": "b", "text": "./nginx.conf — полный путь" },
+        { "id": "c", "text": "server.conf — заданное имя ключа через переименование" },
+        { "id": "d", "text": "Оба ключа nginx.conf и server.conf создадутся" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Синтаксис `--from-file=KEY=PATH` явно переименовывает ключ. В data будет ключ 'server.conf' со значением — содержимым файла ./nginx.conf. Без `KEY=` (просто `--from-file=./nginx.conf`) ключом стал бы basename — 'nginx.conf'. Это удобно когда имя на диске и в ConfigMap должны различаться (например, в репозитории файл nginx.conf.template, а в CM нужен ключ nginx.conf).",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m06-01-q2",
+      "type": "multiple-choice",
+      "question": "Почему лимит размера ConfigMap составляет ровно 1 MiB?",
+      "options": [
+        { "id": "a", "text": "Это произвольная константа в kube-apiserver, можно поднять флагом --max-configmap-size" },
+        { "id": "b", "text": "ConfigMap хранится в etcd как одиночный value, у etcd жёсткий лимит размера value (~1.5 MiB max-request-bytes); 1 MiB — безопасный предел с учётом метаданных и overhead" },
+        { "id": "c", "text": "Это лимит kubelet — больше не помещается в process memory" },
+        { "id": "d", "text": "Это RFC ограничение для YAML manifest" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Лимит 1 MiB (1048576 байт) на ConfigMap идёт от etcd. ConfigMap хранится в etcd kv-store как одиночное значение. etcd имеет жёсткий лимит --max-request-bytes (default 1.5 MiB) на размер запроса. Kubernetes ставит лимит 1 MiB чтобы был запас на metadata, headers, encryption overhead. Если объект больше — API server возвращает 'Too long: must have at most 1048576 bytes'. Для больших конфигов — разбивать на несколько ConfigMap или использовать external store (PVC, S3 в init-container, Consul KV).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-01-q3",
+      "type": "true-false",
+      "question": "Поле immutable: true в ConfigMap можно установить, а потом снять обратно через kubectl edit.",
+      "correctAnswer": false,
+      "explanation": "immutable: true — это **необратимая операция**. Установив, нельзя снять. Хотите снять — удалить и создать заново. Это сделано намеренно: immutable обеспечивает performance benefit (kubelet не watch-ит) и safety guarantee. Если бы immutable можно было снять — это нарушило бы оба свойства. Если вам нужно регулярно менять CM, не ставьте immutable. Если ставите — гарантируйте через CI/CD, что новые значения идут через versioned naming (app-config-v1 → app-config-v2).",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-01-q4",
+      "type": "multiple-choice",
+      "question": "Зачем в ConfigMap есть два отдельных поля — data и binaryData?",
+      "options": [
+        { "id": "a", "text": "data — для production, binaryData — для тестов" },
+        { "id": "b", "text": "Это историческое legacy, binaryData deprecated и не используется" },
+        { "id": "c", "text": "data хранит UTF-8 строки (текстовые конфиги). binaryData хранит base64-encoded bytes для бинарного содержимого (certificates, jks, gzip), которое нельзя представить как валидный UTF-8 в YAML" },
+        { "id": "d", "text": "binaryData шифруется при сохранении, data — нет" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "data: string → string (UTF-8 валидный текст). YAML — текстовый формат, бинарные данные с null bytes и управляющими символами в нём невалидны. binaryData: string → base64 для произвольных bytes. При volume mount kubelet декодирует base64 и кладёт raw bytes в файл. Один ключ не может одновременно быть в data и binaryData — API server отклонит. binaryData не deprecated, активно используется (TLS keystores, signed JARs, native libraries). Шифрование при сохранении — отдельный механизм (encryption at rest на kube-apiserver) и не различает data/binaryData.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m06-01-q5",
+      "type": "multiple-choice",
+      "question": "В чём практический performance benefit от immutable: true для ConfigMap в больших кластерах?",
+      "options": [
+        { "id": "a", "text": "ConfigMap занимает меньше места в etcd благодаря сжатию immutable объектов" },
+        { "id": "b", "text": "kubelet НЕ устанавливает watch на immutable ConfigMap — нет нагрузки на API server от тысяч watch-сессий когда CM используется большим количеством Pod-ов" },
+        { "id": "c", "text": "API server использует более быстрый кеш для immutable объектов" },
+        { "id": "d", "text": "Pods запускаются быстрее, так как kubectl скипает валидацию ConfigMap" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Главный performance benefit: каждый kubelet, который смонтировал ConfigMap в Pod-volume, по умолчанию устанавливает watch на этот CM (чтобы получать MODIFIED события и обновлять файлы в volume). Если CM используется 5000 Pod-ами на 500 nodes — это 5000 активных watch-сессий на API server. С immutable: true watch не нужен (CM никогда не меняется), kubelet skip-ает его. Это разгружает API server в больших кластерах. Дополнительно: пропадает edge case с inconsistent state когда controller думает что обновил CM, а kubelet ещё не получил событие.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

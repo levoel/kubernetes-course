@@ -1,0 +1,74 @@
+{
+  "lessonSlug": "08-services-networking/01-cluster-networking-model",
+  "moduleId": "08-services-networking",
+  "_meta": {
+    "idPrefix": "k8s-m08-01",
+    "description": "Use IDs: k8s-m08-01-q1, k8s-m08-01-q2, ..."
+  },
+  "questions": [
+    {
+      "id": "k8s-m08-01-q1",
+      "type": "multiple-choice",
+      "question": "Какое из этих требований НЕ является частью Kubernetes network model?",
+      "options": [
+        { "id": "a", "text": "Все Pods могут общаться друг с другом без NAT, даже на разных нодах" },
+        { "id": "b", "text": "Все узлы могут общаться со всеми Pods без NAT" },
+        { "id": "c", "text": "IP, который Pod видит у себя, совпадает с IP, по которому к нему обращаются другие" },
+        { "id": "d", "text": "Все Pods должны быть в одной IP-подсети без подсетей на ноду" }
+      ],
+      "correctAnswer": "d",
+      "explanation": "Network model Kubernetes требует трёх вещей: (1) Pod-to-Pod без NAT даже cross-node, (2) Node-to-Pod без NAT, (3) IP внутри Pod = IP снаружи. Но ничего НЕ требуется про подсети — обычно каждой ноде выделяется sub-CIDR из общего Pod CIDR (например, node 1: 10.244.1.0/24, node 2: 10.244.2.0/24), и эти sub-CIDR-ы маршрутизируются либо через overlay (VXLAN), либо через BGP/routing. Это типичный Calico/Flannel-подход. Также network model не требует конкретный CNI, тип сети (overlay vs underlay), или конкретные алгоритмы.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m08-01-q2",
+      "type": "multiple-choice",
+      "question": "Какой компонент непосредственно создаёт veth-пару, выдаёт PodIP и прописывает маршруты при создании Pod sandbox?",
+      "options": [
+        { "id": "a", "text": "kubelet" },
+        { "id": "b", "text": "containerd / CRI runtime" },
+        { "id": "c", "text": "CNI plugin (Calico, Cilium, Flannel)" },
+        { "id": "d", "text": "kube-proxy" }
+      ],
+      "correctAnswer": "c",
+      "explanation": "Цепочка такая: kubelet получает Pod из watch на apiserver → через CRI gRPC вызывает `RunPodSandbox` у containerd → containerd создаёт pause container с собственным network namespace → containerd запускает CNI plugin (исполняемый файл из `/opt/cni/bin/`) с действием ADD. Именно **CNI plugin** делает реальную сетевую работу: создаёт veth-пару (один конец в netns Pod, другой на хосте), назначает IP из node CIDR, прописывает маршруты, опционально добавляет в bridge или ставит правила eBPF. Результат (PodIP) возвращается в containerd → kubelet → PATCH .status.podIP на apiserver. kube-proxy в этой цепочке не участвует — он работает только с Services.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-01-q3",
+      "type": "true-false",
+      "question": "PodIP стабилен на всю жизнь Deployment — при rolling update новые Pods получат те же IPs что и старые.",
+      "correctAnswer": false,
+      "explanation": "PodIP **ephemeral**. CNI plugin выдаёт IP однократно при создании Pod sandbox, и этот IP уходит обратно в pool после удаления Pod. При rolling update Deployment пересоздаёт Pods — каждый новый получает СВОЙ новый PodIP. Если приложение харкодит PodIP в конфигах — оно сломается после первого rolling update. Именно для решения этой проблемы существуют Services со stable virtual IP (ClusterIP), который не меняется между rolling update-ами Pod-ов за ним.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m08-01-q4",
+      "type": "multiple-choice",
+      "question": "Pod пишет `curl http://web:80`. Pod видит, что соединение установлено и пакеты доходят до backend Pod. Что произошло с пакетом на уровне dst IP?",
+      "options": [
+        { "id": "a", "text": "Pod знал ClusterIP заранее и сам подменил dst на PodIP backend через клиентскую библиотеку" },
+        { "id": "b", "text": "Pod отправил пакет с dst=ClusterIP. На локальной ноде netfilter (правила kube-proxy) сделал DNAT на PodIP backend; conntrack запомнил преобразование для обратных пакетов" },
+        { "id": "c", "text": "CNI plugin перехватил пакет и сделал redirect на backend Pod через bridge" },
+        { "id": "d", "text": "Service сам обработал пакет — на ClusterIP отвечает специальный демон" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Pod НЕ знает о существовании ClusterIP как абстракции. Он отправил TCP-пакет с dst=ClusterIP (например, 10.96.0.10:80) — для него это просто обычный сетевой адрес. На локальной ноде в netfilter (хуки PREROUTING/OUTPUT) существуют правила, написанные kube-proxy: они матчат dst=ClusterIP и применяют DNAT, переписывая dst на один из endpoint Pod IPs (выбор через probability в iptables или round-robin в IPVS). Conntrack запоминает преобразование, чтобы обратные пакеты от backend Pod вернулись клиенту с корректным src=ClusterIP. Сам ClusterIP не назначен ни на один интерфейс, никакой Pod не отвечает на ARP — это правило в netfilter, не реальный адрес.",
+      "bloomLevel": "analytical"
+    },
+    {
+      "id": "k8s-m08-01-q5",
+      "type": "multiple-choice",
+      "question": "В чём ключевое отличие Calico (BGP routing) от Flannel (VXLAN overlay) в реализации Pod-to-Pod трафика между нодами?",
+      "options": [
+        { "id": "a", "text": "Calico работает только в bare-metal кластерах, Flannel — только в cloud" },
+        { "id": "b", "text": "Calico не использует encapsulation: BGP рассылает маршруты до Pod CIDR-ов, kernel routing table содержит прямые routes, пакет идёт без UDP-обёртки. Flannel заворачивает пакет в VXLAN UDP — добавляется overhead ~50 байт и CPU на encap/decap" },
+        { "id": "c", "text": "Calico и Flannel функционально идентичны, отличаются только UI" },
+        { "id": "d", "text": "Calico использует kernel routing, а Flannel — userspace proxy" }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Calico по умолчанию работает в **BGP mode**: каждая нода становится BGP-роутером, анонсирует свой sub-CIDR Pod-ов, остальные узнают и прописывают маршруты в kernel routing table напрямую. Пакет от Pod A на node 1 к Pod B на node 2 идёт как `src=10.244.1.5, dst=10.244.2.7` без encapsulation — underlying network знает как маршрутизировать. Преимущество: нет overhead, native performance. Flannel использует **VXLAN overlay**: пакет упаковывается в UDP-пакет (с VXLAN-заголовком), снаружи src/dst — IPs нод, внутри — Pod IPs. Преимущество: работает на любой сети, не требует контроля над underlying networking. Минус: ~50 байт overhead, CPU на encap/decap.",
+      "bloomLevel": "analytical"
+    }
+  ]
+}

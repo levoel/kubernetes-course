@@ -1,0 +1,252 @@
+{
+  "moduleId": "04-pods-images",
+  "_meta": {
+    "idPrefix": "k8s-m04-exam"
+  },
+  "questions": [
+    {
+      "id": "k8s-m04-exam-q1",
+      "type": "multiple-choice",
+      "question": "В Pod два контейнера: app и sidecar. Sidecar читает /var/log/app/output.log через shared volume и подтягивает локально 127.0.0.1:9100/metrics с app. Какие namespaces должны быть общими?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Только PID namespace."
+        },
+        {
+          "id": "b",
+          "text": "network namespace (для localhost:9100) — он общий по умолчанию; mount points app log в обоих containers через spec.volumes — это volumes, не отдельный namespace."
+        },
+        {
+          "id": "c",
+          "text": "Все namespaces должны быть общими — иначе sidecar не сможет ничего сделать."
+        },
+        {
+          "id": "d",
+          "text": "user namespace и network namespace."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "network namespace общий по умолчанию в Pod, поэтому localhost между контейнерами работает без настройки. Volumes — это не Linux namespace, а монтирование общей точки в mount namespace каждого контейнера; объявляется через spec.volumes + volumeMounts.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-exam-q2",
+      "type": "multiple-choice",
+      "question": "Pod показывает READY 0/1, RESTARTS 7, STATUS Running. Стандартная диагностика на CKAD?",
+      "options": [
+        {
+          "id": "a",
+          "text": "kubectl delete pod, потом kubectl get pod -w — если новый Pod не починится, что-то с node."
+        },
+        {
+          "id": "b",
+          "text": "kubectl describe pod (Events), kubectl logs --previous, проверить status.containerStatuses (lastState.terminated reason + exitCode)."
+        },
+        {
+          "id": "c",
+          "text": "kubectl rollout undo deployment — откат к предыдущей версии."
+        },
+        {
+          "id": "d",
+          "text": "kubectl exec -it pod -- sh для интерактивной диагностики."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Стандартный CKAD алгоритм: describe для Events, --previous для логов прошлого падения, containerStatuses для exitCode/reason. Удаление Pod бесполезно (Deployment пересоздаст с тем же crash); rollout undo не подходит без понимания причины; exec не сработает, если контейнер сейчас в backoff.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-exam-q3",
+      "type": "true-false",
+      "question": "exit code 137 всегда означает OOMKilled.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "137 = 128 + 9 (SIGKILL). Причин SIGKILL несколько: OOMKilled (превышен memory limit), eviction kubelet-ом при недостатке ресурсов, истечение terminationGracePeriodSeconds во время shutdown. Чтобы понять конкретную причину — смотрите reason в status.containerStatuses.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-exam-q4",
+      "type": "multiple-choice",
+      "question": "Какой restartPolicy валиден для Deployment?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Always — API server отвергает все остальные значения."
+        },
+        {
+          "id": "b",
+          "text": "OnFailure или Never."
+        },
+        {
+          "id": "c",
+          "text": "Любое из трёх — Deployment не имеет ограничений."
+        },
+        {
+          "id": "d",
+          "text": "Restart Always по умолчанию, можно поменять на OnFailure."
+        }
+      ],
+      "correctAnswer": "a",
+      "explanation": "Deployment / ReplicaSet / StatefulSet / DaemonSet требуют Always — это валидируется на API server. OnFailure/Never только для Job, CronFob и голых Pod.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-exam-q5",
+      "type": "multiple-choice",
+      "question": "Dockerfile с инструкцией ENTRYPOINT [\"./entry.sh\"]. Pod-spec задаёт command: [\"/bin/sh\"] и args: [\"-c\", \"sleep 1000\"]. Что произойдёт?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Запустится ./entry.sh потому что ENTRYPOINT в образе фиксирован."
+        },
+        {
+          "id": "b",
+          "text": "Запустится /bin/sh -c 'sleep 1000' — command переопределяет ENTRYPOINT, args переопределяет CMD."
+        },
+        {
+          "id": "c",
+          "text": "Pod не стартует — конфликт между command и ENTRYPOINT."
+        },
+        {
+          "id": "d",
+          "text": "Контейнер запустит ./entry.sh /bin/sh -c sleep 1000 — конкатенация."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "command в Pod-spec соответствует ENTRYPOINT и его переопределяет; args соответствует CMD и его переопределяет. Здесь оба заданы — оба переопределены. Финальная команда: /bin/sh -c 'sleep 1000'.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-exam-q6",
+      "type": "multiple-choice",
+      "question": "В Dockerfile используется shell form 'CMD node server.js'. Pod в production регулярно получает SIGKILL через 30 секунд при scale-down вместо graceful exit. Почему и как починить?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Слишком короткий terminationGracePeriodSeconds — увеличить до 5 минут."
+        },
+        {
+          "id": "b",
+          "text": "PID 1 — это /bin/sh, который не пробрасывает SIGTERM в node. Решение: использовать exec form CMD [\"node\", \"server.js\"] или wrapper типа tini."
+        },
+        {
+          "id": "c",
+          "text": "kubelet в этой версии бажный, обновить ноду."
+        },
+        {
+          "id": "d",
+          "text": "Pod не имеет preStop hook — добавить sleep 30 в preStop."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Shell form превращается в /bin/sh -c 'node server.js'. SIGTERM попадает в sh, который не forward-ит сигналы в детский процесс. Через grace period kubelet шлёт SIGKILL — отсюда exit 137 и потеря данных. Правильное решение — exec form или init-process типа tini.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-exam-q7",
+      "type": "multiple-choice",
+      "question": "Что произойдёт с running Pod, если в registry перепишут тег его текущего образа (mutable tag pattern)?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Pod немедленно скачает новый образ и перезапустится."
+        },
+        {
+          "id": "b",
+          "text": "Ничего — running Pod использует уже скачанный образ. Новый образ будет затянут только при следующем restart контейнера (если imagePullPolicy: Always) или никогда (если IfNotPresent и образ есть в кэше)."
+        },
+        {
+          "id": "c",
+          "text": "Pod упадёт с ErrImagePull при следующем readinessProbe."
+        },
+        {
+          "id": "d",
+          "text": "kubelet немедленно перезапустит контейнер с новой версией."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Running Pod использует уже загруженный image в контейнере; никаких автоматических обновлений нет. Новая версия подхватится только при следующем pull, который случится при restart контейнера и зависит от imagePullPolicy. Это создаёт drift между node-ами и потенциальные сюрпризы — отсюда рекомендация digest-pinning.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-exam-q8",
+      "type": "multiple-choice",
+      "question": "Команда хочет одной правкой настроить, чтобы все Pod в namespace 'platform' могли pull из private GHCR без указания imagePullSecrets в каждом манифесте. Минимальный путь?",
+      "options": [
+        {
+          "id": "a",
+          "text": "Добавить imagePullSecrets в Pod template каждого Deployment."
+        },
+        {
+          "id": "b",
+          "text": "Создать Secret типа docker-registry в namespace platform и добавить его в imagePullSecrets ServiceAccount 'default' этого namespace."
+        },
+        {
+          "id": "c",
+          "text": "Сделать ghcr.io публичным реестром в network policy кластера."
+        },
+        {
+          "id": "d",
+          "text": "Установить imagePullPolicy: Never для всех Pod и заранее загрузить образы на node-ы."
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "imagePullSecrets на default ServiceAccount автоматически применяется ко всем Pod, не задающим SA явно (а это большинство). Не требует правки Pod-spec, централизованно, RBAC-контролируемо. Production-friendly паттерн.",
+      "bloomLevel": "applied"
+    },
+    {
+      "id": "k8s-m04-exam-q9",
+      "type": "true-false",
+      "question": "Поле spec.ports.containerPort в Pod-spec реально публикует порт через iptables и нужно для входящих соединений к Pod.",
+      "options": [
+        {
+          "id": "a",
+          "text": "true"
+        },
+        {
+          "id": "b",
+          "text": "false"
+        }
+      ],
+      "correctAnswer": "false",
+      "explanation": "containerPort — декларативная документация. CNI его не использует, iptables не настраивается. Любой порт, на котором слушает процесс внутри контейнера, доступен по PodIP. Реальная польза: docs, name-referencing из Service.targetPort и Prometheus ServiceMonitor.",
+      "bloomLevel": "conceptual"
+    },
+    {
+      "id": "k8s-m04-exam-q10",
+      "type": "multiple-choice",
+      "question": "Pod 'webhook' завис в Pending. kubectl describe pod показывает: '0/3 nodes are available: 3 Insufficient memory.' Какое поле статуса дало эту информацию?",
+      "options": [
+        {
+          "id": "a",
+          "text": "status.containerStatuses[0].state.waiting.message"
+        },
+        {
+          "id": "b",
+          "text": "status.conditions[?(@.type==\"PodScheduled\")].message"
+        },
+        {
+          "id": "c",
+          "text": "status.phase"
+        },
+        {
+          "id": "d",
+          "text": "status.hostIP"
+        }
+      ],
+      "correctAnswer": "b",
+      "explanation": "Когда scheduler не может найти ноду, он добавляет condition PodScheduled со status: False, reason: Unschedulable и подробным message. containerStatuses пустой (контейнеры не стартуют без node), phase=Pending не даёт причины. Это самый информативный источник для unschedulable.",
+      "bloomLevel": "applied"
+    }
+  ]
+}
